@@ -130,6 +130,8 @@ informando o tempo ao usuário, sem dormir nem repetir automaticamente a intera�
 todos os jogadores de osu!. Valores ausentes não viram zero. Ratings sem eixo
 ou sem valor válido na escala 0–100 não são usados no gráfico; com menos de três
 eixos válidos, o card informa que não há dados suficientes para um radar.
+Respostas com mais de 256 ratings são rejeitadas antes da renderização para
+evitar consumo excessivo de recursos; os dados nunca são truncados silenciosamente.
 Avatares ausentes, inválidos ou indisponíveis são substituídos; downloads locais
 são restritos ao host oficial `a.ppy.sh`, sem chave da API e sem redirecionamentos.
 

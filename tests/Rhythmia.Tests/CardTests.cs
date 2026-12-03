@@ -73,14 +73,16 @@ public sealed class CardTests
         Assert.Equal(data.Axes[0].Color, reversed.Axes[2].Color);
     }
 
-    [Fact]
-    public void DistinctFamiliesHaveDistinctColorsIncludingBeyondThePalette()
+    [Theory]
+    [InlineData(60)]
+    [InlineData(SkillChartData.MaximumRatings)]
+    public void DistinctFamiliesHaveDistinctColorsIncludingBeyondThePalette(int count)
     {
-        var data = new SkillChartData(Summary(60) with
+        var data = new SkillChartData(Summary(count) with
         {
-            Ratings = Enumerable.Range(0, 60).Select(i => Rating($"Axis {i}", 50, $"Family {i}")).ToList()
+            Ratings = Enumerable.Range(0, count).Select(i => Rating($"Axis {i}", 50, $"Family {i}")).ToList()
         });
-        Assert.Equal(60, data.FamilyColors.Values.Distinct().Count());
+        Assert.Equal(count, data.FamilyColors.Values.Distinct().Count());
         Assert.All(data.Axes, axis => Assert.Equal(data.FamilyColors[axis.Family], axis.Color));
         Assert.All(data.TopRatings, axis => Assert.Equal(data.FamilyColors[axis.Family], axis.Color));
     }
@@ -126,6 +128,25 @@ public sealed class CardTests
     public void ExcessiveAxesAreRejectedBeforeAllocatingAnUnboundedImage()
     {
         Assert.Throws<ArgumentException>(() => new SkillCardRenderer().Render(Summary(1200), new PlayerOverview()));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ThousandsOfDistinctFamiliesAreRejectedPromptlyBeforeColorGeneration(bool render)
+    {
+        var skills = new SkillSummary
+        {
+            Ratings = Enumerable.Range(0, 10000).Select(i => Rating($"Axis {i}", 50, $"Family {i}")).ToList()
+        };
+        var exception = await Assert.ThrowsAsync<ArgumentException>(() => Task.Run(() =>
+        {
+            if (render)
+                new SkillCardRenderer().Render(skills, new PlayerOverview());
+            else
+                _ = new SkillChartData(skills);
+        }).WaitAsync(TimeSpan.FromSeconds(2)));
+        Assert.Contains("limite: 256", exception.Message);
     }
 
     [Theory]

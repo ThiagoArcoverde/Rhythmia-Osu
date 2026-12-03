@@ -12,6 +12,7 @@ public sealed class SkillChartData
 
     public const double Minimum = 0;
     public const double Maximum = 100;
+    public const int MaximumRatings = 256;
     public IReadOnlyList<ChartRating> Axes { get; }
     public IReadOnlyList<ChartRating> TopRatings { get; }
     public IReadOnlyDictionary<string, string> FamilyColors { get; }
@@ -20,6 +21,10 @@ public sealed class SkillChartData
     public SkillChartData(SkillSummary skills)
     {
         ArgumentNullException.ThrowIfNull(skills);
+        // Bound input before color assignment and layout; excessive data is never silently truncated.
+        if (skills.Ratings is { Count: > MaximumRatings })
+            throw new ArgumentException($"Há avaliações demais para gerar um cartão legível (limite: {MaximumRatings}).",
+                nameof(skills));
         var valid = (skills.Ratings ?? [])
             .Where(r => r is not null && !string.IsNullOrWhiteSpace(r.Axis) && IsScore(r.Value))
             .ToArray();
