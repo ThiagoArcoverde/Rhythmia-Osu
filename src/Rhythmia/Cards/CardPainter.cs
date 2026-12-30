@@ -11,12 +11,15 @@ internal sealed class CardPainter : IDisposable
     public static readonly SKColor Ink = SKColor.Parse("#f5edf3");
     public static readonly SKColor Muted = SKColor.Parse("#b8a4b3");
     public static readonly SKColor Panel = SKColor.Parse("#2b192b");
-    public static readonly SKColor Grid = SKColor.Parse("#514057");
+    public static readonly SKColor Grid = SKColor.Parse("#453449");
+    public static readonly SKColor Track = SKColor.Parse("#38283f");
     public static readonly CultureInfo Culture = CultureInfo.GetCultureInfo("pt-BR");
 
     private readonly SKSurface surface;
     private readonly SKTypeface typeface = SKTypeface.FromFamilyName("DejaVu Sans");
     private readonly SKFont font;
+    private readonly SKTypeface boldTypeface = SkillCardRenderer.BoldTypeface();
+    private readonly SKFont boldFont;
     public SKPaint Paint { get; } = new() { IsAntialias = true };
     public SKCanvas Canvas => surface.Canvas;
 
@@ -25,16 +28,78 @@ internal sealed class CardPainter : IDisposable
         surface = SKSurface.Create(new SKImageInfo(width, height))
             ?? throw new InvalidOperationException("Não foi possível criar o cartão.");
         font = new SKFont(typeface, 22);
+        boldFont = new SKFont(boldTypeface, 22);
         Canvas.Clear(SKColor.Parse("#17111d"));
     }
 
     public void Text(string value, float x, float y, float size, SKColor color, float maxWidth,
-        SKTextAlign align = SKTextAlign.Left)
+        SKTextAlign align = SKTextAlign.Left, bool bold = false)
     {
+        var font = bold ? boldFont : this.font;
         font.Size = size;
         Paint.Style = SKPaintStyle.Fill;
         Paint.Color = color;
         Canvas.DrawText(SkillCardRenderer.Ellipsis(value, font, maxWidth), x, y, align, font, Paint);
+    }
+
+    /// <param name="gradient">Three colours from the top left to the bottom right corner.</param>
+    public void Header(SKRect bounds, float circlesX, SKColor[]? gradient = null) =>
+        SkillCardRenderer.DrawHeaderBackdrop(Canvas, Paint, bounds, circlesX, gradient);
+
+    public void Avatar(byte[]? image, SKRect rect, SKColor ring)
+    {
+        var outer = rect;
+        outer.Inflate(4, 4);
+        Rect(outer, ring, 22);
+        SkillCardRenderer.DrawAvatar(Canvas, Paint, image, rect);
+    }
+
+    /// <summary>Draws a filled label that ends at <paramref name="right"/>.</summary>
+    public void Pill(string value, float right, float top, float height, SKColor color)
+    {
+        boldFont.Size = height * 0.6f;
+        var width = boldFont.MeasureText(value) + height;
+        Rect(new SKRect(right - width, top, right, top + height), color.WithAlpha(55), height / 2);
+        Text(value, right - width / 2, top + height * 0.71f, height * 0.6f, color, width, SKTextAlign.Center, bold: true);
+    }
+
+    public void SectionTitle(string title, float x, float y) =>
+        SkillCardRenderer.DrawSectionTitle(Canvas, Paint, boldFont, title, x, y);
+
+    public void Bar(SKRect track, double value, SKColor color, bool fromRight = false)
+    {
+        Rect(track, Track, track.Height / 2);
+        var length = (float)(track.Width * Math.Clamp(value / SkillChartData.Maximum, 0, 1));
+        if (length <= 0) return;
+        var filled = fromRight
+            ? new SKRect(track.Right - length, track.Top, track.Right, track.Bottom)
+            : new SKRect(track.Left, track.Top, track.Left + length, track.Bottom);
+        SkillCardRenderer.DrawGradientBar(Canvas, Paint, filled, color, fromRight);
+    }
+
+    /// <summary>Fills the area between a line and the bottom of its plot, fading downwards.</summary>
+    public void Area(IReadOnlyList<SKPoint> line, SKRect plot, SKColor color)
+    {
+        using var builder = new SKPathBuilder();
+        builder.MoveTo(line[0].X, plot.Bottom);
+        foreach (var point in line) builder.LineTo(point);
+        builder.LineTo(line[^1].X, plot.Bottom);
+        builder.Close();
+        using var path = builder.Detach();
+        using var shader = SKShader.CreateLinearGradient(new SKPoint(0, plot.Top), new SKPoint(0, plot.Bottom),
+            [color.WithAlpha(120), color.WithAlpha(8)], SKShaderTileMode.Clamp);
+        Paint.Style = SKPaintStyle.Fill;
+        Paint.Color = SKColors.White;
+        Paint.Shader = shader;
+        Canvas.DrawPath(path, Paint);
+        Paint.Shader = null;
+    }
+
+    public void Dot(SKPoint center, float radius, SKColor color)
+    {
+        Paint.Style = SKPaintStyle.Fill;
+        Paint.Color = color;
+        Canvas.DrawCircle(center, radius, Paint);
     }
 
     public void Rect(SKRect rect, SKColor color, float radius = 16)
@@ -88,6 +153,8 @@ internal sealed class CardPainter : IDisposable
     {
         Paint.Dispose();
         font.Dispose();
+        boldFont.Dispose();
+        boldTypeface.Dispose();
         typeface.Dispose();
         surface.Dispose();
     }

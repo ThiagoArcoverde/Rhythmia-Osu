@@ -347,7 +347,7 @@ public sealed partial class SkillCardRenderer
     private static string FormatSkillLabel(string value) =>
         Culture.TextInfo.ToTitleCase(value.Replace('_', ' '));
 
-    private static void DrawAvatar(SKCanvas canvas, SKPaint paint, byte[]? bytes, SKRect rect)
+    internal static void DrawAvatar(SKCanvas canvas, SKPaint paint, byte[]? bytes, SKRect rect)
     {
         canvas.Save();
         using var clipBuilder = new SKPathBuilder();
@@ -448,7 +448,7 @@ public sealed partial class SkillCardRenderer
     private static string Number(double? value) => value is >= 0 && double.IsFinite(value.Value)
         ? value.Value.ToString("0.##", Culture) : "Indisponível";
     private static string Rank(long? value) => value is > 0 ? $"#{value.Value.ToString("N0", Culture)}" : "Indisponível";
-    private static string Percent(double? value) => !SkillChartData.IsScore(value) ? "Indisponível"
+    internal static string Percent(double? value) => !SkillChartData.IsScore(value) ? "Indisponível"
         : value < 0.01 ? $"<{Number(0.01)}%" : $"{Number(value)}%";
     private static bool IsNonNegative(double? value) => value is >= 0 && double.IsFinite(value.Value);
     private static string ArRange(SkillPreferences? p) =>

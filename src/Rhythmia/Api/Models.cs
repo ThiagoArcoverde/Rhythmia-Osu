@@ -18,6 +18,7 @@ public sealed record ProfileResponse
 
 public sealed record SkillSummary
 {
+    public long? UserId { get; init; }
     public double? Overall { get; init; }
     public double? OverallTopPercent { get; init; }
     public long? Population { get; init; }

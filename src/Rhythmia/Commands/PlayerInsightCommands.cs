@@ -6,7 +6,7 @@ using Rhythmia.Profiles;
 
 namespace Rhythmia.Commands;
 
-public sealed class PlayerInsightCommands(ProfileService profiles, IOsuApi api) : OsuModuleBase
+public sealed class PlayerInsightCommands(ProfileService profiles, IOsuApi api, AvatarDownloader avatars) : OsuModuleBase
 {
     private const string UserDescription = "Usuário do Discord com cadastro no Rhythmia.";
 
@@ -42,7 +42,8 @@ public sealed class PlayerInsightCommands(ProfileService profiles, IOsuApi api) 
         RunAsync(async () =>
         {
             var username = await profiles.SelectAsync(Context.User.Id, user?.Id);
-            var chart = new EvolutionChartData(await api.GetSkillHistoryAsync(username));
+            var history = await api.GetSkillHistoryAsync(username);
+            var chart = new EvolutionChartData(history);
             var safeName = DiscordText.Safe(username, 200);
             if (!chart.HasEnoughHistory)
             {
@@ -51,7 +52,8 @@ public sealed class PlayerInsightCommands(ProfileService profiles, IOsuApi api) 
                     allowedMentions: AllowedMentions.None);
                 return;
             }
-            using var image = new MemoryStream(EvolutionCardRenderer.Render(username, chart), writable: false);
+            var avatar = await avatars.DownloadAvatarAsync(history.UserId);
+            using var image = new MemoryStream(EvolutionCardRenderer.Render(username, chart, avatar), writable: false);
             await FollowupWithFileAsync(image, "evolucao.png", text: $"Evolução de **{safeName}**.",
                 allowedMentions: AllowedMentions.None);
         });
@@ -70,7 +72,10 @@ public sealed class PlayerInsightCommands(ProfileService profiles, IOsuApi api) 
             var firstSkills = api.GetSkillsAsync(first);
             var secondSkills = api.GetSkillsAsync(second);
             await Task.WhenAll(firstSkills, secondSkills);
-            var png = ComparisonCardRenderer.Render(first, await firstSkills, second, await secondSkills);
+            var firstAvatar = avatars.DownloadAvatarAsync((await firstSkills).UserId);
+            var secondAvatar = avatars.DownloadAvatarAsync((await secondSkills).UserId);
+            var png = ComparisonCardRenderer.Render(first, await firstSkills, second, await secondSkills,
+                await firstAvatar, await secondAvatar);
             using var image = new MemoryStream(png, writable: false);
             await FollowupWithFileAsync(image, "comparacao.png",
                 text: $"**{DiscordText.Safe(first, 200)}** × **{DiscordText.Safe(second, 200)}**",

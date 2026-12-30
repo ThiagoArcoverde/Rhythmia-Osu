@@ -27,6 +27,9 @@ public sealed class AvatarDownloader : IDisposable
     public Task<byte[]?> DownloadAsync(string? url) =>
         IsAllowed(url) ? DownloadImageAsync(url!) : Task.FromResult<byte[]?>(null);
 
+    public Task<byte[]?> DownloadAvatarAsync(long? userId) =>
+        userId is > 0 ? DownloadAsync($"https://a.ppy.sh/{userId.Value}") : Task.FromResult<byte[]?>(null);
+
     public async Task<byte[]?> DownloadBeatmapCoverAsync(long? setId)
     {
         if (setId is null or <= 0) return null;

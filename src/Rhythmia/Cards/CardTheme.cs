@@ -8,7 +8,7 @@ public sealed partial class SkillCardRenderer
     private static readonly SKColor Gold = SKColor.Parse("#ffd36e");
 
     // Asking for bold by the resolved family name keeps the weight when "DejaVu Sans" falls back.
-    private static SKTypeface BoldTypeface()
+    internal static SKTypeface BoldTypeface()
     {
         using var regular = SKTypeface.FromFamilyName("DejaVu Sans");
         return SKTypeface.FromFamilyName(regular.FamilyName, SKFontStyle.Bold);
@@ -24,10 +24,10 @@ public sealed partial class SkillCardRenderer
         canvas.DrawText(Ellipsis(value, font, maxWidth), x, y, align, font, paint);
     }
 
-    private static void DrawGradientBar(SKCanvas canvas, SKPaint paint, SKRect rect, SKColor color)
+    internal static void DrawGradientBar(SKCanvas canvas, SKPaint paint, SKRect rect, SKColor color, bool reversed = false)
     {
-        using var shader = SKShader.CreateLinearGradient(new SKPoint(rect.Left, rect.Top),
-            new SKPoint(rect.Right, rect.Top), [Blend(color, Background, 0.45f), color], SKShaderTileMode.Clamp);
+        using var shader = SKShader.CreateLinearGradient(new SKPoint(reversed ? rect.Right : rect.Left, rect.Top),
+            new SKPoint(reversed ? rect.Left : rect.Right, rect.Top), [Blend(color, Background, 0.45f), color], SKShaderTileMode.Clamp);
         paint.Style = SKPaintStyle.Fill;
         paint.Color = SKColors.White;
         paint.Shader = shader;
@@ -43,30 +43,7 @@ public sealed partial class SkillCardRenderer
     private static void DrawHeader(SKCanvas canvas, SKPaint paint, SKFont regular, SKFont bold,
         string? username, long? globalRank, double? pp, byte[]? avatar, string tagline)
     {
-        var bounds = new SKRect(24, 24, Width - 24, 148);
-        canvas.Save();
-        using (var clip = new SKRoundRect(bounds, 22, 22))
-            canvas.ClipRoundRect(clip, SKClipOperation.Intersect, true);
-        using (var shader = SKShader.CreateLinearGradient(new SKPoint(bounds.Left, bounds.Top),
-            new SKPoint(bounds.Right, bounds.Bottom), [Surface, SKColor.Parse("#321a34"), SKColor.Parse("#5a1f48")],
-            [0f, 0.55f, 1f], SKShaderTileMode.Clamp))
-        {
-            paint.Style = SKPaintStyle.Fill;
-            paint.Color = SKColors.White;
-            paint.Shader = shader;
-            canvas.DrawRect(bounds, paint);
-            paint.Shader = null;
-        }
-
-        // Approach circles, the game's most recognisable shape.
-        paint.Style = SKPaintStyle.Stroke;
-        for (var ring = 0; ring < 4; ring++)
-        {
-            paint.StrokeWidth = ring == 0 ? 10 : 2;
-            paint.Color = Pink.WithAlpha((byte)(60 - ring * 12));
-            canvas.DrawCircle(1010, 86, 34 + ring * 30, paint);
-        }
-        canvas.Restore();
+        DrawHeaderBackdrop(canvas, paint, new SKRect(24, 24, Width - 24, 148), 1010);
 
         paint.Style = SKPaintStyle.Fill;
         paint.Color = Pink;
@@ -88,7 +65,35 @@ public sealed partial class SkillCardRenderer
         DrawText(canvas, paint, regular, tagline, 1428, 118, 15, Muted, 400, SKTextAlign.Right);
     }
 
-    private static void DrawSectionTitle(SKCanvas canvas, SKPaint paint, SKFont bold, string title, float x, float y)
+    internal static void DrawHeaderBackdrop(SKCanvas canvas, SKPaint paint, SKRect bounds, float circlesX,
+        SKColor[]? gradient = null)
+    {
+        canvas.Save();
+        using (var clip = new SKRoundRect(bounds, 22, 22))
+            canvas.ClipRoundRect(clip, SKClipOperation.Intersect, true);
+        using (var shader = SKShader.CreateLinearGradient(new SKPoint(bounds.Left, bounds.Top),
+            new SKPoint(bounds.Right, bounds.Bottom), gradient ?? [Surface, SKColor.Parse("#321a34"), SKColor.Parse("#5a1f48")],
+            [0f, 0.55f, 1f], SKShaderTileMode.Clamp))
+        {
+            paint.Style = SKPaintStyle.Fill;
+            paint.Color = SKColors.White;
+            paint.Shader = shader;
+            canvas.DrawRect(bounds, paint);
+            paint.Shader = null;
+        }
+
+        // Approach circles, the game's most recognisable shape.
+        paint.Style = SKPaintStyle.Stroke;
+        for (var ring = 0; ring < 4; ring++)
+        {
+            paint.StrokeWidth = ring == 0 ? 10 : 2;
+            paint.Color = Pink.WithAlpha((byte)(60 - ring * 12));
+            canvas.DrawCircle(circlesX, bounds.MidY, 34 + ring * 30, paint);
+        }
+        canvas.Restore();
+    }
+
+    internal static void DrawSectionTitle(SKCanvas canvas, SKPaint paint, SKFont bold, string title, float x, float y)
     {
         paint.Style = SKPaintStyle.Fill;
         paint.Color = Pink;

@@ -144,8 +144,9 @@ public sealed class InsightCommandTests
         using var interactions = new InteractionService(client.Rest);
         using var http = new HttpClient();
         using var api = new OsuApiClient(http);
+        using var avatars = new AvatarDownloader();
         var store = new ProfileStore(Path.Combine(AppContext.BaseDirectory, "insight-metadata.db"));
-        var services = new BotServices(new ProfileService(store, api), api);
+        var services = new BotServices(new ProfileService(store, api), api, avatars);
         var module = await interactions.AddModuleAsync<PlayerInsightCommands>(services);
         Assert.Equal(new[] { "comparar", "evolucao", "recomendar" },
             module.SlashCommands.Select(command => command.Name).Order().ToArray());
@@ -156,6 +157,48 @@ public sealed class InsightCommandTests
         var recommend = module.SlashCommands.Single(command => command.Name == "recomendar");
         Assert.Equal(new[] { "usuario", "foco", "estrelas_max", "mods", "treinar" }, recommend.Parameters.Select(parameter => parameter.Name));
         Assert.All(recommend.Parameters, parameter => Assert.False(parameter.IsRequired));
+    }
+
+    [Fact]
+    public async Task AvatarsComeFromTheUserIdWithoutCallingTheApi()
+    {
+        var requested = new List<string>();
+        using var avatars = new AvatarDownloader(new StubHandler(request =>
+        {
+            requested.Add(request.RequestUri!.AbsoluteUri);
+            var content = new ByteArrayContent([1, 2, 3]);
+            content.Headers.ContentType = new("image/png");
+            return new HttpResponseMessage(System.Net.HttpStatusCode.OK) { Content = content };
+        }));
+        Assert.Equal(new byte[] { 1, 2, 3 }, await avatars.DownloadAvatarAsync(42));
+        Assert.Null(await avatars.DownloadAvatarAsync(null));
+        Assert.Null(await avatars.DownloadAvatarAsync(0));
+        Assert.Equal(new[] { "https://a.ppy.sh/42" }, requested);
+    }
+
+    [Fact]
+    public void ComparisonDrawsEachAvatarOnItsOwnSideAndSurvivesInvalidImages()
+    {
+        var skills = Skills(("speed", 50), ("flow_aim", 60), ("accuracy", 70));
+        using var bitmap = SKBitmap.Decode(ComparisonCardRenderer.Render("a", skills, "b", skills,
+            Solid(SKColors.Lime), Solid(SKColors.Yellow)));
+        Assert.Equal(SKColors.Lime, bitmap.GetPixel(114, 114));
+        Assert.Equal(SKColors.Yellow, bitmap.GetPixel(1480 - 114, 114));
+        AssertPng(ComparisonCardRenderer.Render("a", skills, "b", skills, [1, 2, 3], null));
+    }
+
+    private static byte[] Solid(SKColor color)
+    {
+        using var bitmap = new SKBitmap(64, 64);
+        bitmap.Erase(color);
+        using var data = bitmap.Encode(SKEncodedImageFormat.Png, 100);
+        return data.ToArray();
+    }
+
+    private sealed class StubHandler(Func<HttpRequestMessage, HttpResponseMessage> respond) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
+            Task.FromResult(respond(request));
     }
 
     private static SkillSummary Skills(params (string Axis, double Value)[] ratings) => new()
