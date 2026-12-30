@@ -79,6 +79,78 @@ public sealed class ApiTests
     }
 
     [Fact]
+    public async Task ParsesRatingsAndStarPreferencesFromApiResponse()
+    {
+        using var http = new HttpClient(new StubHandler(_ => Json("""
+            {"ratings":[{"axis":"density_reading","family":"reading","value":54.43,"top_percent":0.8,"confidence":0.099},
+                        {"axis":"precision","family":"aim","value":23.25},
+                        {"axis":"finger_control","family":"tapping","value":15.1}],
+             "preferences":{"sr_comfort":2.76,"sr_peak":3.83,"ar_low":5.0,"ar_high":7.5,"length_s":111.0}}
+            """)));
+        using var api = new OsuApiClient(http);
+        var skills = await api.GetSkillsAsync("test");
+        var chart = new Rhythmia.Cards.SkillChartData(skills);
+        Assert.Equal(new double[] { 54.43, 23.25, 15.1 }, chart.Axes.Select(axis => axis.Value));
+        Assert.True(chart.HasRadar);
+        Assert.Equal(2.76, skills.Preferences!.SrComfort);
+        Assert.Equal(3.83, skills.Preferences.SrPeak);
+    }
+
+    [Fact]
+    public async Task RecentPlaysAreReadFromDedicatedEndpointAndCached()
+    {
+        var handler = new StubHandler(_ => Json("""
+            {"user_id":42,"items":[{"beatmap_id":12,"set_id":1129819,"title":"Song","artist":"Artist","version":"Insane","sr":6.75,"accuracy":0.934583,"pp":123.45,"max_combo":543,"misses":4,"grade":"A","passed":false,"mods":["DT","CL"],"ended_at":"2026-12-03T12:00:00Z"},{"beatmap_id":13,"ended_at":"2026-12-03T11:00:00Z"}]}
+            """));
+        using var http = new HttpClient(handler);
+        using var api = new OsuApiClient(http);
+        var result = await api.GetRecentPlaysAsync("Nome + / 日本");
+        await api.GetRecentPlaysAsync("Nome + / 日本");
+        Assert.Equal("/api/v1/players/Nome%20%2B%20%2F%20%E6%97%A5%E6%9C%AC/recent-plays", handler.LastUri!.AbsolutePath);
+        Assert.Equal(1, handler.Calls);
+        Assert.Equal(2, result.Items!.Count);
+        var play = result.Items[0];
+        Assert.Equal(12, play.BeatmapId);
+        Assert.Equal(1129819, play.SetId);
+        Assert.Equal("Song", play.Title);
+        Assert.Equal("Artist", play.Artist);
+        Assert.Equal("Insane", play.Version);
+        Assert.Equal(6.75, play.Sr);
+        Assert.Equal(0.934583, play.Accuracy);
+        Assert.Equal(123.45, play.Pp);
+        Assert.Equal(543, play.MaxCombo);
+        Assert.Equal(4, play.Misses);
+        Assert.Equal("A", play.Grade);
+        Assert.False(play.Passed);
+        Assert.Equal(new[] { "DT", "CL" }, play.Mods);
+        Assert.Equal(DateTimeOffset.Parse("2026-12-03T12:00:00Z"), play.EndedAt);
+        var missing = result.Items[1];
+        Assert.Null(missing.SetId);
+        Assert.Null(missing.Sr);
+        Assert.Null(missing.Accuracy);
+        Assert.Null(missing.Pp);
+        Assert.Null(missing.MaxCombo);
+        Assert.Null(missing.Misses);
+        Assert.Null(missing.Passed);
+        Assert.Null(missing.Grade);
+        Assert.Null(missing.Mods);
+    }
+
+    [Theory]
+    [InlineData("{\"user_id\":42,\"items\":[]}", true)]
+    [InlineData("{\"user_id\":42}", false)]
+    [InlineData("{\"items\":[]}", false)]
+    [InlineData("{\"user_id\":42,\"items\":[{}]}", false)]
+    [InlineData("{\"user_id\":42,\"items\":[null]}", false)]
+    public async Task RecentPlayResponseRequiresValidIdentityAndItems(string json, bool valid)
+    {
+        using var http = new HttpClient(new StubHandler(_ => Json(json)));
+        using var api = new OsuApiClient(http);
+        if (valid) Assert.Empty((await api.GetRecentPlaysAsync("test")).Items!);
+        else await Assert.ThrowsAsync<ApiException>(() => api.GetRecentPlaysAsync("test"));
+    }
+
+    [Fact]
     public async Task RespectsRetryAfterAndDoesNotRetryAutomatically()
     {
         var clock = new TestClock();

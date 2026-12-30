@@ -1,14 +1,16 @@
 using System.Globalization;
-using System.Text.Json;
 using Rhythmia.Api;
 using SkiaSharp;
 
 namespace Rhythmia.Cards;
 
 /// <summary>Renders a self-contained PNG without network access or filesystem writes.</summary>
-public sealed class SkillCardRenderer
+public sealed partial class SkillCardRenderer
 {
     private const int Width = 1480;
+    private const int LeftContentX = 48;
+    private const int LeftContentWidth = 730;
+    private const int LeftContentCenter = LeftContentX + LeftContentWidth / 2;
     private const int MaximumAvatarBytes = 8 * 1024 * 1024;
     private const int MaximumAvatarDimension = 2048;
     private static readonly SKColor Pink = SKColor.Parse("#ff68a5");
@@ -16,7 +18,8 @@ public sealed class SkillCardRenderer
     private static readonly SKColor Muted = SKColor.Parse("#b8a4b3");
     private static readonly CultureInfo Culture = CultureInfo.GetCultureInfo("pt-BR");
 
-    public byte[] Render(SkillSummary skills, PlayerOverview overview, byte[]? avatar = null)
+    public byte[] Render(SkillSummary skills, PlayerOverview overview, byte[]? avatar = null,
+        IReadOnlyList<RecentPlay>? recentPlays = null, IReadOnlyDictionary<long, byte[]>? beatmapCovers = null)
     {
         ArgumentNullException.ThrowIfNull(skills);
         ArgumentNullException.ThrowIfNull(overview);
@@ -25,9 +28,13 @@ public sealed class SkillCardRenderer
             .Order(StringComparer.Ordinal).ToArray();
         var labelSides = chart.Axes.Select((_, i) => Math.Cos(Angle(i, chart.Axes.Count)) >= 0)
             .GroupBy(right => right).Select(g => g.Count()).DefaultIfEmpty(0).Max();
-        var panelHeight = Math.Max(650, Math.Max(labelSides * 30 + 110,
-            575 + ((families.Length + 1) / 2) * 30));
-        var height = panelHeight + 300;
+        var radarHeight = Math.Max(650, labelSides * 30 + 110);
+        var legendY = 170 + radarHeight + 131;
+        const int recentY = 760;
+        var recentCount = Math.Min(recentPlays?.Count ?? 0, 3);
+        var recentBottom = recentCount == 0 ? recentY + 50 : recentY + 216;
+        var panelHeight = Math.Max(radarHeight + 169, recentBottom - 170);
+        var height = panelHeight + 194;
         if (height > 16384)
             throw new ArgumentException("Há eixos demais para gerar um cartão legível.", nameof(skills));
         using var surface = SKSurface.Create(new SKImageInfo(Width, height))
@@ -51,6 +58,20 @@ public sealed class SkillCardRenderer
             paint.Color = color;
             canvas.DrawRoundRect(rect, radius, radius, paint);
         }
+        void CenterText(string value, float x, float y, float size, SKColor? color, float maxWidth)
+        {
+            font.Size = size;
+            paint.Color = color ?? Ink;
+            paint.Style = SKPaintStyle.Fill;
+            canvas.DrawText(Ellipsis(value, font, maxWidth), x, y, SKTextAlign.Center, font, paint);
+        }
+        void RightText(string value, float x, float y, float size, SKColor? color, float maxWidth)
+        {
+            font.Size = size;
+            paint.Color = color ?? Ink;
+            paint.Style = SKPaintStyle.Fill;
+            canvas.DrawText(Ellipsis(value, font, maxWidth), x, y, SKTextAlign.Right, font, paint);
+        }
 
         Rect(new SKRect(24, 24, Width - 24, 148), SKColor.Parse("#2b192b"));
         DrawAvatar(canvas, paint, avatar, new SKRect(42, 40, 134, 132));
@@ -60,59 +81,121 @@ public sealed class SkillCardRenderer
         Text("RHYTHMIA", 1110, 80, 34, Pink);
         Text("SUAS HABILIDADES EM FOCO", 1060, 115, 16, Muted);
 
-        var bottom = 170 + panelHeight;
-        Rect(new SKRect(24, 170, 802, bottom), SKColor.Parse("#211827"));
-        Rect(new SKRect(820, 170, Width - 24, bottom), SKColor.Parse("#211827"));
-        Text("RADAR DE HABILIDADES", 48, 209, 22, Pink);
+        Text("SKILL RADAR", 48, 209, 22, Pink);
         Text("Escala fixa · 0–100", 48, 238, 16, Muted);
         if (chart.HasRadar)
-            DrawRadar(canvas, paint, chart, panelHeight, Text);
+            DrawRadar(canvas, paint, chart, radarHeight, Text, CenterText, RightText);
         else
             Text("Radar indisponível · exige pelo menos 3 eixos válidos", 68, 440, 21, Muted, 700);
 
-        Text("GERAL", 846, 209, 22, Pink);
-        Text(SkillChartData.IsScore(skills.Overall) ? Number(skills.Overall) : "Indisponível", 846, 257, 36);
-        Text($"Percentual de topo: {Percent(skills.OverallTopPercent)}", 846, 295, 20, Muted, 580);
-        Text($"População analisada pela API: {Population(skills.Population)}", 846, 328, 19, Muted, 580);
-        Text($"Mais forte: {Strongest(skills.Strongest)}", 846, 361, 20, maxWidth: 580);
-        Text("5 MELHORES HABILIDADES VÁLIDAS", 846, 412, 20, Pink);
+        Text("OVERALL", 846, 209, 18, Muted);
+        var hasOverall = SkillChartData.IsScore(skills.Overall);
+        var overall = hasOverall ? Number(skills.Overall) : "Indisponível";
+        Text(overall, 846, 285, hasOverall ? 56 : 28);
+        var badgeX = 846 + font.MeasureText(overall) + 24;
+        var top = SkillChartData.IsScore(skills.OverallTopPercent)
+            ? $"TOP {Percent(skills.OverallTopPercent)}" : "TOP INDISPONÍVEL";
+        font.Size = 16;
+        var badgeWidth = font.MeasureText(top) + 28;
+        Rect(new SKRect(badgeX, 251, badgeX + badgeWidth, 287), SKColor.Parse("#43203d"), 18);
+        CenterText(top, badgeX + badgeWidth / 2, 274, 16, Pink, badgeWidth - 28);
+        Text("5 MELHORES HABILIDADES VÁLIDAS", 846, 366, 20, Pink);
         if (chart.TopRatings.Count == 0)
-            Text("Avaliações indisponíveis", 846, 453, 20, Muted);
+            Text("Avaliações indisponíveis", 846, 405, 20, Muted);
         for (var i = 0; i < chart.TopRatings.Count; i++)
         {
             var rating = chart.TopRatings[i];
-            var y = 451 + i * 52;
-            Text(rating.Axis, 846, y, 18, maxWidth: 360);
+            var y = 405 + i * 52;
+            Text(FormatSkillLabel(rating.Axis), 846, y, 18, maxWidth: 360);
             Text($"{Number(rating.Value)} · topo {Percent(rating.TopPercent)}", 1214, y, 16, Muted, 215);
             Rect(new SKRect(846, y + 10, 1428, y + 20), SKColor.Parse("#38283f"), 5);
             if (rating.Value > 0)
                 Rect(new SKRect(846, y + 10, 846 + (float)(582 * rating.Value / SkillChartData.Maximum), y + 20),
                     SKColor.Parse(rating.Color), 5);
         }
-        Text("FAMÍLIAS", 846, 726, 16, Muted);
+        CenterText("SKILLSET", LeftContentCenter, legendY - 26, 16, Muted, LeftContentWidth);
+        font.Size = 16;
+        var familyWidth = (float)LeftContentWidth / Math.Max(families.Length, 1);
+        var markerSize = Math.Min(12, familyWidth / 4);
+        var familyLabels = families.Select(FormatSkillLabel).ToArray();
+        var familyGap = Math.Min(24, familyWidth / 4);
+        var familyWidths = familyLabels.Select(label => familyWidth >= 40
+            ? Math.Min(font.MeasureText(label), familyWidth - markerSize - 8 - familyGap) + markerSize + 8
+            : markerSize).ToArray();
+        var legendWidth = familyWidths.Sum() + Math.Max(0, families.Length - 1) * familyGap;
+        var familyX = LeftContentCenter - legendWidth / 2;
         for (var i = 0; i < families.Length; i++)
         {
-            var x = 846 + i % 2 * 292;
-            var y = 753 + i / 2 * 30;
-            Rect(new SKRect(x, y - 12, x + 12, y), SKColor.Parse(chart.FamilyColors[families[i]]), 3);
-            Text(families[i], x + 22, y, 16, maxWidth: 265);
+            Rect(new SKRect(familyX, legendY - markerSize, familyX + markerSize, legendY),
+                SKColor.Parse(chart.FamilyColors[families[i]]), 3);
+            if (familyWidth >= 40)
+                Text(familyLabels[i], familyX + markerSize + 8, legendY, 16,
+                    maxWidth: familyWidths[i] - markerSize - 8);
+            familyX += familyWidths[i] + familyGap;
+        }
+
+        Text("ÚLTIMAS JOGADAS · 24H", 846, recentY, 16, Pink);
+        if (recentPlays is null)
+            Text("Partidas recentes indisponíveis", 846, recentY + 34, 18, Muted, 580);
+        else if (recentPlays.Count == 0)
+            Text("Nenhuma partida nas últimas 24 horas", 846, recentY + 34, 18, Muted, 580);
+        else
+        {
+            foreach (var (play, i) in recentPlays.OrderByDescending(play => play.EndedAt).Take(3).Select((play, i) => (play, i)))
+            {
+                var x = 846 + i * 198;
+                var y = recentY + 16;
+                var bounds = new SKRect(x, y, x + 186, y + 200);
+                Rect(bounds, SKColor.Parse("#2b192b"), 10);
+                if (play.SetId is > 0 && beatmapCovers is not null && beatmapCovers.TryGetValue(play.SetId.Value, out var cover))
+                    DrawBeatmapCover(canvas, paint, bounds, cover);
+                var title = string.IsNullOrWhiteSpace(play.Title) ? "Mapa não informado" : play.Title;
+                var version = string.IsNullOrWhiteSpace(play.Version) ? "Dificuldade não informada" : play.Version;
+                var result = play.Passed == false ? "FAIL" : string.IsNullOrWhiteSpace(play.Grade)
+                    ? play.Passed == true ? "PASS" : "—" : play.Grade;
+                var accuracy = play.Accuracy is >= 0 and <= 1 && double.IsFinite(play.Accuracy.Value)
+                    ? $"{Number(play.Accuracy.Value * 100)}%" : "Acc: —";
+                var sr = IsNonNegative(play.Sr) ? $"SR {Number(play.Sr)}" : "SR: —";
+                var pp = IsNonNegative(play.Pp) ? $"{Number(play.Pp)} PP" : "PP: —";
+                var artist = string.IsNullOrWhiteSpace(play.Artist) ? "Artista não informado" : play.Artist;
+                var combo = play.MaxCombo is >= 0 ? $"Combo: {play.MaxCombo.Value.ToString("N0", Culture)}x" : "Combo: —";
+                var misses = play.Misses is >= 0 ? $"Misses: {play.Misses.Value.ToString("N0", Culture)}" : "Misses: —";
+                var mods = play.Mods is null ? "Mods: —" : play.Mods.Count == 0 ? "Mods: NM" : $"Mods: {string.Join(", ", play.Mods)}";
+                Text(title, x + 10, y + 23, 15, Ink, 166);
+                Text(artist, x + 10, y + 43, 12, Muted, 166);
+                Text(version, x + 10, y + 65, 12, Muted, 166);
+                Text(result, x + 10, y + 91, 16, Pink, 65);
+                RightText(sr, x + 176, y + 91, 13, Ink, 91);
+                Text(accuracy, x + 10, y + 115, 14, Ink, 80);
+                RightText(pp, x + 176, y + 115, 13, Ink, 80);
+                Text(combo, x + 10, y + 140, 13, Ink, 166);
+                Text(misses, x + 10, y + 162, 13, Ink, 166);
+                Text(mods, x + 10, y + 185, 13, Muted, 166);
+            }
         }
 
         var preferences = skills.Preferences;
-        var footerY = bottom + 24;
-        Rect(new SKRect(24, footerY, Width - 24, height - 24), SKColor.Parse("#2b192b"));
-        var footer = new (string Label, string Value)[]
+        var metricsY = 170 + radarHeight - 48;
+        var metrics = new (string Label, string Value, bool Star)[]
         {
-            ("SR CONFORTÁVEL", NonNegative(preferences?.SrComfort, "★")),
-            ("SR DE PICO", NonNegative(preferences?.SrPeak, "★")),
-            ("FAIXA DE AR", ArRange(preferences)),
-            ("DURAÇÃO", NonNegative(preferences?.LengthS, "s")),
-            ("ESCOPO DOS DADOS", "Jogadores analisados pela API")
+            ("STAR RATING", Number(preferences?.SrComfort), IsNonNegative(preferences?.SrComfort)),
+            ("PEAK STAR RATING", Number(preferences?.SrPeak), IsNonNegative(preferences?.SrPeak)),
+            ("FAIXA DE AR", ArRange(preferences), false)
         };
-        for (var i = 0; i < footer.Length; i++)
+        for (var i = 0; i < metrics.Length; i++)
         {
-            Text(footer[i].Label, 48 + i * 283, footerY + 30, 15, Pink);
-            Text(footer[i].Value, 48 + i * 283, footerY + 59, i == 4 ? 16 : 19, maxWidth: 265);
+            var centerX = LeftContentX + (float)LeftContentWidth * (i + 0.5f) / metrics.Length;
+            CenterText(metrics[i].Label, centerX, metricsY + 30, 16, Pink, 250);
+            if (metrics[i].Star)
+            {
+                font.Size = 23;
+                var valueWidth = font.MeasureText(metrics[i].Value);
+                var left = centerX - (valueWidth + 28) / 2;
+                DrawStar(canvas, paint, left + 10, metricsY + 60, 10);
+                Text(metrics[i].Value, left + 28, metricsY + 67, 23, Ink, 220);
+            }
+            else
+                CenterText(metrics[i].Value, centerX, metricsY + 67, 23, Ink, 220);
         }
         using var image = surface.Snapshot();
         using var data = image.Encode(SKEncodedImageFormat.Png, 100);
@@ -120,9 +203,12 @@ public sealed class SkillCardRenderer
     }
 
     private static void DrawRadar(SKCanvas canvas, SKPaint paint, SkillChartData chart,
-        int panelHeight, Action<string, float, float, float, SKColor?, float> text)
+        int panelHeight, Action<string, float, float, float, SKColor?, float> text,
+        Action<string, float, float, float, SKColor?, float> centerText,
+        Action<string, float, float, float, SKColor?, float> rightText)
     {
-        var center = new SKPoint(413, 170 + panelHeight / 2f + 20);
+        var axes = chart.Axes.OrderBy(axis => RadarAxisOrder(axis.Axis)).ToArray();
+        var center = new SKPoint(LeftContentCenter, 170 + panelHeight / 2f + 20);
         const float radius = 180;
         SKPoint Point(int i, double value)
         {
@@ -148,9 +234,9 @@ public sealed class SkillCardRenderer
         for (var i = 0; i < chart.Axes.Count; i++)
             canvas.DrawLine(center, Point(i, 100), paint);
         using var polygonBuilder = new SKPathBuilder();
-        for (var i = 0; i < chart.Axes.Count; i++)
+        for (var i = 0; i < axes.Length; i++)
         {
-            var p = Point(i, chart.Axes[i].Value);
+            var p = Point(i, axes[i].Value);
             if (i == 0) polygonBuilder.MoveTo(p); else polygonBuilder.LineTo(p);
         }
         polygonBuilder.Close();
@@ -162,35 +248,91 @@ public sealed class SkillCardRenderer
         paint.Color = Pink;
         paint.StrokeWidth = 2;
         canvas.DrawPath(polygon, paint);
-        for (var ring = 0; ring <= 5; ring++)
-            text((ring * 20).ToString(CultureInfo.InvariantCulture), center.X + 5,
-                center.Y - radius * ring / 5 + 17, 13, Muted, 40);
-
-        // Two sorted label columns keep every axis readable even on dense radars.
-        foreach (var right in new[] { false, true })
+        if (axes.Length <= 12)
         {
-            var indices = Enumerable.Range(0, chart.Axes.Count)
-                .Where(i => (Math.Cos(Angle(i, chart.Axes.Count)) >= 0) == right)
-                .OrderBy(i => Point(i, 100).Y).ToArray();
-            for (var row = 0; row < indices.Length; row++)
+            for (var i = 0; i < axes.Length; i++)
             {
-                var i = indices[row];
-                var y = center.Y + (row - (indices.Length - 1) / 2f) * 30;
-                var edge = Point(i, 100);
-                paint.Style = SKPaintStyle.Stroke;
-                paint.Color = SKColor.Parse("#66516b");
-                paint.StrokeWidth = 1;
-                canvas.DrawLine(edge, new SKPoint(right ? 608 : 218, y - 6), paint);
-                text(chart.Axes[i].Axis, right ? 616 : 42, y, 16,
-                    SKColor.Parse(chart.Axes[i].Color), 164);
-                paint.Style = SKPaintStyle.Fill;
-                paint.Color = SKColor.Parse(chart.Axes[i].Color);
-                canvas.DrawCircle(Point(i, chart.Axes[i].Value), 3, paint);
+                var angle = Angle(i, axes.Length);
+                var horizontal = Math.Cos(angle);
+                var label = Point(i, 117);
+                var color = SKColor.Parse(axes[i].Color);
+                if (Math.Abs(horizontal) < 0.01)
+                    centerText(FormatSkillLabel(axes[i].Axis), label.X,
+                        label.Y + (Math.Sin(angle) < 0 ? -8 : 20), 16, color, 300);
+                else if (horizontal > 0)
+                    text(FormatSkillLabel(axes[i].Axis), label.X + 8, label.Y + 6, 16, color,
+                        780 - label.X - 8);
+                else
+                    rightText(FormatSkillLabel(axes[i].Axis), label.X - 8, label.Y + 6, 16, color,
+                        label.X - 50);
             }
+        }
+        else
+        {
+            foreach (var right in new[] { false, true })
+            {
+                var indices = Enumerable.Range(0, axes.Length)
+                    .Where(i => (Math.Cos(Angle(i, axes.Length)) >= 0) == right)
+                    .OrderBy(i => Point(i, 100).Y).ToArray();
+                for (var row = 0; row < indices.Length; row++)
+                {
+                    var i = indices[row];
+                    var y = center.Y + (row - (indices.Length - 1) / 2f) * 30;
+                    var edge = Point(i, 100);
+                    paint.Style = SKPaintStyle.Stroke;
+                    paint.Color = SKColor.Parse("#66516b");
+                    paint.StrokeWidth = 1;
+                    canvas.DrawLine(edge, new SKPoint(right ? 608 : 218, y - 6), paint);
+                    text(FormatSkillLabel(axes[i].Axis), right ? 616 : 42, y, 16,
+                        SKColor.Parse(axes[i].Color), 164);
+                }
+            }
+        }
+        for (var i = 0; i < axes.Length; i++)
+        {
+            paint.Style = SKPaintStyle.Fill;
+            paint.Color = SKColor.Parse(axes[i].Color);
+            canvas.DrawCircle(Point(i, axes[i].Value), 4, paint);
         }
     }
 
+    private static void DrawStar(SKCanvas canvas, SKPaint paint, float x, float y, float radius)
+    {
+        using var builder = new SKPathBuilder();
+        for (var i = 0; i < 10; i++)
+        {
+            var angle = -Math.PI / 2 + i * Math.PI / 5;
+            var length = i % 2 == 0 ? radius : radius * 0.45f;
+            var point = new SKPoint(x + (float)Math.Cos(angle) * length, y + (float)Math.Sin(angle) * length);
+            if (i == 0) builder.MoveTo(point); else builder.LineTo(point);
+        }
+        builder.Close();
+        using var star = builder.Detach();
+        paint.Style = SKPaintStyle.Fill;
+        paint.Color = Pink;
+        canvas.DrawPath(star, paint);
+    }
+
     private static double Angle(int index, int count) => -Math.PI / 2 + 2 * Math.PI * index / Math.Max(count, 1);
+
+    private static int RadarAxisOrder(string axis) => axis.Replace(' ', '_').ToLowerInvariant() switch
+    {
+        "snap_aim" => 0,
+        "flow_aim" => 1,
+        "wide_angle_aim" => 2,
+        "precision" => 3,
+        "aim_stamina" => 4,
+        "speed" => 5,
+        "speed_stamina" => 6,
+        "finger_control" => 7,
+        "density_reading" => 8,
+        "slider_control" => 9,
+        "accuracy" => 10,
+        _ => 11
+    };
+
+    private static string FormatSkillLabel(string value) =>
+        Culture.TextInfo.ToTitleCase(value.Replace('_', ' '));
 
     private static void DrawAvatar(SKCanvas canvas, SKPaint paint, byte[]? bytes, SKRect rect)
     {
@@ -217,6 +359,30 @@ public sealed class SkillCardRenderer
             canvas.DrawCircle(rect.MidX, rect.Top + 31, 17, paint);
             canvas.DrawOval(new SKRect(rect.Left + 15, rect.Top + 54, rect.Right - 15, rect.Bottom + 20), paint);
         }
+        canvas.Restore();
+    }
+
+    private static void DrawBeatmapCover(SKCanvas canvas, SKPaint paint, SKRect bounds, byte[] bytes)
+    {
+        using var bitmap = DecodeAvatar(bytes);
+        if (bitmap is null)
+        {
+            Console.Error.WriteLine("Não foi possível decodificar a capa do beatmap.");
+            return;
+        }
+        var scale = Math.Max(bounds.Width / bitmap.Width, bounds.Height / bitmap.Height);
+        var width = bounds.Width / scale;
+        var height = bounds.Height / scale;
+        var source = new SKRect((bitmap.Width - width) / 2, (bitmap.Height - height) / 2,
+            (bitmap.Width + width) / 2, (bitmap.Height + height) / 2);
+        canvas.Save();
+        using var clip = new SKRoundRect(bounds, 10, 10);
+        canvas.ClipRoundRect(clip, SKClipOperation.Intersect, true);
+        paint.Style = SKPaintStyle.Fill;
+        paint.Color = SKColors.White;
+        canvas.DrawBitmap(bitmap, source, bounds, new SKSamplingOptions(SKFilterMode.Linear), paint);
+        paint.Color = new SKColor(23, 17, 29, 190);
+        canvas.DrawRect(bounds, paint);
         canvas.Restore();
     }
 
@@ -259,17 +425,9 @@ public sealed class SkillCardRenderer
     private static string Number(double? value) => value is >= 0 && double.IsFinite(value.Value)
         ? value.Value.ToString("0.##", Culture) : "Indisponível";
     private static string Rank(long? value) => value is > 0 ? $"#{value.Value.ToString("N0", Culture)}" : "Indisponível";
-    private static string Population(long? value) => value is > 0 ? value.Value.ToString("N0", Culture) : "Indisponível";
     private static string Percent(double? value) => SkillChartData.IsScore(value) ? $"{Number(value)}%" : "Indisponível";
-    private static string NonNegative(double? value, string unit) => value is >= 0 && double.IsFinite(value.Value)
-        ? $"{Number(value)} {unit}" : "Indisponível";
+    private static bool IsNonNegative(double? value) => value is >= 0 && double.IsFinite(value.Value);
     private static string ArRange(SkillPreferences? p) =>
         p?.ArLow is >= 0 and <= 11 && p.ArHigh is >= 0 and <= 11 && p.ArLow <= p.ArHigh
             ? $"{Number(p.ArLow)}–{Number(p.ArHigh)}" : "Indisponível";
-    private static string Strongest(JsonElement value) => value.ValueKind switch
-    {
-        JsonValueKind.Undefined or JsonValueKind.Null => "Indisponível",
-        JsonValueKind.String => string.IsNullOrWhiteSpace(value.GetString()) ? "Indisponível" : value.GetString()!,
-        _ => value.GetRawText()
-    };
 }

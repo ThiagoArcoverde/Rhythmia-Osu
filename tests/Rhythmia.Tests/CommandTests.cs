@@ -1,3 +1,4 @@
+using System.Net;
 using System.Text.Json;
 using Discord;
 using Discord.Interactions;
@@ -108,6 +109,37 @@ public sealed class CommandTests
         using var downloader = new AvatarDownloader();
         Assert.Null(await downloader.DownloadAsync("https://127.0.0.1/private"));
         Assert.Null(await downloader.DownloadAsync(null));
+    }
+
+    [Fact]
+    public async Task BeatmapCoverDownloadsUseSetIdAndRejectUnavailableOrOversizedImages()
+    {
+        var handler = new CoverHandler();
+        using var downloader = new AvatarDownloader(handler);
+        Assert.Null(await downloader.DownloadBeatmapCoverAsync(null));
+        Assert.Null(await downloader.DownloadBeatmapCoverAsync(0));
+        Assert.Empty(handler.Urls);
+        Assert.Equal(new byte[] { 1, 2, 3 }, await downloader.DownloadBeatmapCoverAsync(1129819));
+        Assert.Equal("https://assets.ppy.sh/beatmaps/1129819/covers/list@2x.jpg", handler.Urls[0]);
+        Assert.Null(await downloader.DownloadBeatmapCoverAsync(404));
+        Assert.Null(await downloader.DownloadBeatmapCoverAsync(999));
+        Assert.Null(await downloader.DownloadBeatmapCoverAsync(998));
+    }
+
+    private sealed class CoverHandler : HttpMessageHandler
+    {
+        public List<string> Urls { get; } = [];
+
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            var url = request.RequestUri!.AbsoluteUri;
+            Urls.Add(url);
+            var response = new HttpResponseMessage(url.Contains("/404/") ? HttpStatusCode.NotFound : HttpStatusCode.OK);
+            response.Content = new ByteArrayContent(url.Contains("/999/") ? new byte[1024 * 1024 + 1] : [1, 2, 3]);
+            response.Content.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue(
+                url.Contains("/998/") ? "text/plain" : "image/jpeg");
+            return Task.FromResult(response);
+        }
     }
 
     [Fact]

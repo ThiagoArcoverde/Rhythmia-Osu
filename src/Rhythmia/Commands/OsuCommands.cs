@@ -32,7 +32,10 @@ public sealed class OsuCommands(ProfileService profiles, IOsuApi api, SkillCardR
                 .AddField("Habilidade demonstrada", DiscordText.Facts(profile.Demonstrated))
                 .AddField("Características", DiscordText.Facts(profile.Traits))
                 .AddField("Data do cálculo", profile.ComputedAt?.ToUniversalTime().ToString("dd/MM/yyyy HH:mm 'UTC'") ?? "Não informado");
-            await FollowupAsync(embed: embed.Build(), allowedMentions: AllowedMentions.None);
+            var png = cards.RenderProfile(profile with { Username = profile.Username ?? username });
+            using var image = new MemoryStream(png, writable: false);
+            embed.WithImageUrl("attachment://perfil.png");
+            await FollowupWithFileAsync(image, "perfil.png", embed: embed.Build(), allowedMentions: AllowedMentions.None);
         });
 
     [SlashCommand("overview", "Veja um resumo do jogador cadastrado.", runMode: RunMode.Async)]
@@ -51,7 +54,11 @@ public sealed class OsuCommands(ProfileService profiles, IOsuApi api, SkillCardR
                 .AddField("Resumo", DiscordText.Facts(overview.Summary));
             if (AvatarDownloader.IsAllowed(overview.AvatarUrl) && overview.AvatarUrl!.Length <= 2048)
                 embed.WithThumbnailUrl(overview.AvatarUrl);
-            await FollowupAsync(embed: embed.Build(), allowedMentions: AllowedMentions.None);
+            var avatar = await avatars.DownloadAsync(overview.AvatarUrl);
+            var png = cards.RenderOverview(overview with { Username = overview.Username ?? username }, avatar);
+            using var image = new MemoryStream(png, writable: false);
+            embed.WithImageUrl("attachment://overview.png");
+            await FollowupWithFileAsync(image, "overview.png", embed: embed.Build(), allowedMentions: AllowedMentions.None);
         });
 
     [SlashCommand("skills", "Veja o cartão de habilidades do jogador cadastrado.", runMode: RunMode.Async)]
@@ -63,8 +70,25 @@ public sealed class OsuCommands(ProfileService profiles, IOsuApi api, SkillCardR
             var overviewTask = api.GetOverviewAsync(username);
             await Task.WhenAll(skillsTask, overviewTask);
             var overview = await overviewTask;
-            var avatar = await avatars.DownloadAsync(overview.AvatarUrl);
-            var png = cards.Render(await skillsTask, overview, avatar);
+            IReadOnlyList<RecentPlay>? recentPlays = null;
+            try
+            {
+                var recent = await api.GetRecentPlaysAsync(username);
+                recentPlays = recent.Items!.OrderByDescending(play => play.EndedAt).Take(3).ToArray();
+            }
+            catch (ApiException exception)
+            {
+                Console.Error.WriteLine($"Partidas recentes indisponíveis: {exception.Message}");
+            }
+            var avatarTask = avatars.DownloadAsync(overview.AvatarUrl);
+            var setIds = recentPlays?.Where(play => play.SetId is > 0)
+                .Select(play => play.SetId!.Value).Distinct().ToArray() ?? [];
+            var coverTasks = setIds.Select(id => avatars.DownloadBeatmapCoverAsync(id)).ToArray();
+            await Task.WhenAll(coverTasks);
+            var covers = setIds.Zip(coverTasks, (id, task) => (id, task.Result))
+                .Where(item => item.Result is not null)
+                .ToDictionary(item => item.id, item => item.Result!);
+            var png = cards.Render(await skillsTask, overview, await avatarTask, recentPlays, covers);
             using var image = new MemoryStream(png, writable: false);
             await FollowupWithFileAsync(image, "habilidades.png",
                 text: $"Habilidades de **{DiscordText.Safe(overview.Username ?? username, 200)}**.",

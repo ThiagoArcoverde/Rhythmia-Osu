@@ -58,6 +58,30 @@ public sealed record PlayerOverview
     public JsonElement Summary { get; init; }
 }
 
+public sealed record RecentPlayList
+{
+    public long? UserId { get; init; }
+    public List<RecentPlay>? Items { get; init; }
+}
+
+public sealed record RecentPlay
+{
+    public long? BeatmapId { get; init; }
+    public long? SetId { get; init; }
+    public string? Artist { get; init; }
+    public string? Title { get; init; }
+    public string? Version { get; init; }
+    public double? Sr { get; init; }
+    public double? Accuracy { get; init; }
+    public double? Pp { get; init; }
+    public long? MaxCombo { get; init; }
+    public long? Misses { get; init; }
+    public string? Grade { get; init; }
+    public bool? Passed { get; init; }
+    public List<string>? Mods { get; init; }
+    public DateTimeOffset? EndedAt { get; init; }
+}
+
 public static class ApiJson
 {
     public static readonly JsonSerializerOptions Options = new()

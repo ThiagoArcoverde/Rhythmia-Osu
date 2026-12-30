@@ -19,7 +19,7 @@ public static class Program
     public static async Task<int> Main()
     {
         BotSettings settings;
-        try { settings = BotSettings.FromEnvironment(); }
+        try { settings = BotSettings.FromAppSettings(AppContext.BaseDirectory); }
         catch (InvalidOperationException exception)
         {
             Console.Error.WriteLine(exception.Message);

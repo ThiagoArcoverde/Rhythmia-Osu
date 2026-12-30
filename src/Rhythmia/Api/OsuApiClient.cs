@@ -39,6 +39,9 @@ public sealed class OsuApiClient : IOsuApi, IDisposable
     public Task<PlayerOverview> GetOverviewAsync(string username, CancellationToken cancellationToken = default) =>
         GetAsync<PlayerOverview>(PlayerPath(username) + "/overview", cancellationToken);
 
+    public Task<RecentPlayList> GetRecentPlaysAsync(string username, CancellationToken cancellationToken = default) =>
+        GetAsync<RecentPlayList>(PlayerPath(username) + "/recent-plays", cancellationToken);
+
     public Task<JsonElement> GetLimitsAsync(CancellationToken cancellationToken = default) =>
         GetAsync<JsonElement>("api/v1/limits", cancellationToken);
 
@@ -143,6 +146,8 @@ public sealed class OsuApiClient : IOsuApi, IDisposable
         {
             case ProfileResponse profile when !ValidUsername(profile.Username) || profile.UserId is null or <= 0:
             case PlayerOverview overview when !ValidUsername(overview.Username):
+            case RecentPlayList plays when plays.UserId is null or <= 0 || plays.Items is null ||
+                plays.Items.Any(play => play is null || play.BeatmapId is null or <= 0 || play.EndedAt is null):
                 throw InvalidResponse();
             case SkillSummary:
                 if (!new[] { "overall", "overall_top_percent", "population", "strongest", "ratings", "preferences", "computed_at" }
