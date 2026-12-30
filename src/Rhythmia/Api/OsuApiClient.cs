@@ -11,14 +11,26 @@ public sealed class OsuApiClient : IOsuApi, IDisposable
     private readonly string? apiKey;
     private readonly TimeSpan cacheTtl;
     private readonly TimeProvider clock;
-    private readonly SemaphoreSlim gate = new(1, 1);
+    // Guards cache, flights and quota state. Never held across an await.
+    private readonly object sync = new();
+    private readonly SemaphoreSlim concurrency = new(MaxConcurrentRequests, MaxConcurrentRequests);
     private readonly Dictionary<string, CacheEntry> cache = new();
+    private readonly Dictionary<string, Flight> flights = new();
     private DateTimeOffset? blockedUntil;
+    private long? rateLimit;
+    private long? rateLimitRemaining;
+    private DateTimeOffset? rateLimitReset;
     private const int MaxResponseBytes = 2 * 1024 * 1024;
+    private const int MaxConcurrentRequests = 6;
+    // Larger values are Unix timestamps; smaller ones are seconds remaining.
+    private const long FirstUnixTimestamp = 1_000_000_000;
 
-    public long? RateLimit { get; private set; }
-    public long? RateLimitRemaining { get; private set; }
-    public DateTimeOffset? RateLimitReset { get; private set; }
+    // Cold analyses have been observed to take more than 25 seconds.
+    public static readonly TimeSpan RequestTimeout = TimeSpan.FromSeconds(90);
+
+    public long? RateLimit { get { lock (sync) return rateLimit; } }
+    public long? RateLimitRemaining { get { lock (sync) return rateLimitRemaining; } }
+    public DateTimeOffset? RateLimitReset { get { lock (sync) return rateLimitReset; } }
 
     public OsuApiClient(HttpClient http, string? apiKey = null, TimeSpan? cacheTtl = null, TimeProvider? timeProvider = null)
     {
@@ -54,35 +66,85 @@ public sealed class OsuApiClient : IOsuApi, IDisposable
 
     private async Task<T> GetAsync<T>(string path, CancellationToken cancellationToken)
     {
-        await gate.WaitAsync(cancellationToken);
+        cancellationToken.ThrowIfCancellationRequested();
+        JsonElement? hit = null;
+        Flight? flight = null;
+        lock (sync)
+        {
+            if (cache.TryGetValue(path, out var cached) && cached.Expires > clock.GetUtcNow())
+                hit = cached.Json;
+            else
+            {
+                if (!flights.TryGetValue(path, out flight))
+                {
+                    var created = new Flight();
+                    created.Response = new Lazy<Task<JsonElement>>(() => FetchAsync<T>(path, created));
+                    flights[path] = flight = created;
+                }
+                flight.Waiters++;
+            }
+        }
+        if (flight is null)
+            return Deserialize<T>(hit!.Value);
+
         try
         {
+            return Deserialize<T>(await flight.Response.Value.WaitAsync(cancellationToken));
+        }
+        finally
+        {
+            Leave(path, flight);
+        }
+    }
+
+    // The shared request is aborted only when no caller is waiting for it anymore.
+    private void Leave(string path, Flight flight)
+    {
+        bool abandoned;
+        lock (sync)
+        {
+            abandoned = --flight.Waiters == 0 && flights.GetValueOrDefault(path) == flight;
+            if (abandoned)
+                flights.Remove(path);
+        }
+        if (abandoned)
+            flight.Abort.Cancel();
+    }
+
+    private async Task<JsonElement> FetchAsync<T>(string path, Flight flight)
+    {
+        var cancellationToken = flight.Abort.Token;
+        var entered = false;
+        try
+        {
+            await concurrency.WaitAsync(cancellationToken);
+            entered = true;
             var now = clock.GetUtcNow();
-            if (cache.TryGetValue(path, out var cached) && cached.Expires > now)
-                return Deserialize<T>(cached.Json);
-            if (blockedUntil > now)
-                throw RateLimited(blockedUntil.Value - now);
+            lock (sync)
+            {
+                if (blockedUntil > now)
+                    throw RateLimited(blockedUntil.Value - now);
+            }
 
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-            timeout.CancelAfter(TimeSpan.FromSeconds(20));
+            timeout.CancelAfter(RequestTimeout);
             using var request = new HttpRequestMessage(HttpMethod.Get, new Uri(BaseUri, path));
             if (apiKey is not null)
                 request.Headers.Add("X-API-Key", apiKey);
             using var response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
             now = clock.GetUtcNow();
-            UpdateRateLimits(response, now);
+            var reset = UpdateRateLimits(response, now);
 
             if (response.StatusCode == HttpStatusCode.TooManyRequests)
             {
                 var delay = response.Headers.RetryAfter?.Delta
                     ?? (response.Headers.RetryAfter?.Date - now)
-                    ?? (RateLimitReset - now)
+                    ?? (reset - now)
                     ?? TimeSpan.FromMinutes(1);
                 if (delay < TimeSpan.Zero)
                     delay = TimeSpan.Zero;
-                var retryAt = now + delay;
-                blockedUntil = blockedUntil > retryAt ? blockedUntil : retryAt;
-                throw RateLimited(blockedUntil!.Value - now);
+                lock (sync)
+                    throw RateLimited(BlockUntil(now + delay) - now);
             }
             if (response.StatusCode == HttpStatusCode.NotFound)
                 throw new ApiException("Usuário não encontrado ou análise ainda não disponível na API.");
@@ -107,13 +169,16 @@ public sealed class OsuApiClient : IOsuApi, IDisposable
             }
             using var document = JsonDocument.Parse(buffer.ToArray());
             var json = document.RootElement.Clone();
-            var result = Deserialize<T>(json);
-            foreach (var key in cache.Where(x => x.Value.Expires <= now).Select(x => x.Key).ToArray())
-                cache.Remove(key);
-            if (cache.Count >= 256)
-                cache.Remove(cache.MinBy(x => x.Value.Expires).Key);
-            cache[path] = new CacheEntry(json, clock.GetUtcNow() + cacheTtl);
-            return result;
+            Deserialize<T>(json);
+            lock (sync)
+            {
+                foreach (var key in cache.Where(x => x.Value.Expires <= now).Select(x => x.Key).ToArray())
+                    cache.Remove(key);
+                if (cache.Count >= 256)
+                    cache.Remove(cache.MinBy(x => x.Value.Expires).Key);
+                cache[path] = new CacheEntry(json, clock.GetUtcNow() + cacheTtl);
+            }
+            return json;
         }
         catch (JsonException)
         {
@@ -133,7 +198,13 @@ public sealed class OsuApiClient : IOsuApi, IDisposable
         }
         finally
         {
-            gate.Release();
+            if (entered)
+                concurrency.Release();
+            lock (sync)
+            {
+                if (flights.GetValueOrDefault(path) == flight)
+                    flights.Remove(path);
+            }
         }
     }
 
@@ -158,22 +229,38 @@ public sealed class OsuApiClient : IOsuApi, IDisposable
         return result;
     }
 
-    private void UpdateRateLimits(HttpResponseMessage response, DateTimeOffset now)
+    private DateTimeOffset? UpdateRateLimits(HttpResponseMessage response, DateTimeOffset now)
     {
-        RateLimit = ReadInteger(response, "X-RateLimit-Limit");
-        RateLimitRemaining = ReadInteger(response, "X-RateLimit-Remaining");
-        RateLimitReset = null;
-        if (response.Headers.TryGetValues("X-RateLimit-Reset", out var values))
+        var reset = ReadReset(response, now);
+        lock (sync)
         {
-            var value = values.FirstOrDefault();
-            if (long.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var seconds)
-                && seconds is >= 0 and <= 253402300799)
-                RateLimitReset = DateTimeOffset.FromUnixTimeSeconds(seconds);
-            else if (DateTimeOffset.TryParse(value, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var date))
-                RateLimitReset = date;
+            rateLimit = ReadInteger(response, "X-RateLimit-Limit");
+            rateLimitRemaining = ReadInteger(response, "X-RateLimit-Remaining");
+            rateLimitReset = reset;
+            if (rateLimitRemaining is <= 0)
+                BlockUntil(reset > now ? reset.Value : now.AddMinutes(1));
         }
-        if (RateLimitRemaining is <= 0)
-            blockedUntil = RateLimitReset > now ? RateLimitReset : now.AddMinutes(1);
+        return reset;
+    }
+
+    // Callers must hold sync. Concurrent responses can only extend the block.
+    private DateTimeOffset BlockUntil(DateTimeOffset until)
+    {
+        if (blockedUntil is null || until > blockedUntil)
+            blockedUntil = until;
+        return blockedUntil.Value;
+    }
+
+    private static DateTimeOffset? ReadReset(HttpResponseMessage response, DateTimeOffset now)
+    {
+        if (!response.Headers.TryGetValues("X-RateLimit-Reset", out var values))
+            return null;
+        var value = values.FirstOrDefault();
+        if (long.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var seconds)
+            && seconds is >= 0 and <= 253402300799)
+            return seconds < FirstUnixTimestamp ? now.AddSeconds(seconds) : DateTimeOffset.FromUnixTimeSeconds(seconds);
+        return DateTimeOffset.TryParse(value, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var date)
+            ? date : null;
     }
 
     private static long? ReadInteger(HttpResponseMessage response, string name) =>
@@ -190,7 +277,14 @@ public sealed class OsuApiClient : IOsuApi, IDisposable
     private static ApiException RateLimited(TimeSpan delay) =>
         new($"Limite de consultas da API atingido. Tente novamente em {Math.Ceiling(delay.TotalSeconds):0} segundos.", delay);
 
-    public void Dispose() => gate.Dispose();
+    public void Dispose() => concurrency.Dispose();
 
     private sealed record CacheEntry(JsonElement Json, DateTimeOffset Expires);
+
+    private sealed class Flight
+    {
+        public CancellationTokenSource Abort { get; } = new();
+        public Lazy<Task<JsonElement>> Response { get; set; } = null!;
+        public int Waiters { get; set; }
+    }
 }

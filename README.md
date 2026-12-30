@@ -141,9 +141,12 @@ Endpoints utilizados:
 
 Nomes são codificados como um único segmento da URL. A chave é opcional para
 consulta. Não há tentativas automáticas de repetir consultas que consomem cota.
-As requisições são serializadas, têm timeout e cache com expiração e tamanho
+Consultas a caminhos diferentes rodam em paralelo (até 6 simultâneas); chamadas
+simultâneas ao mesmo caminho compartilham uma única requisição. Há timeout de 90
+segundos por requisição e cache com expiração e tamanho
 limitado. São respeitados `X-RateLimit-Limit`, `X-RateLimit-Remaining` e
-`X-RateLimit-Reset`; o reset aceita timestamp Unix em segundos ou data HTTP.
+`X-RateLimit-Reset`; o reset aceita segundos restantes (formato atual da API),
+timestamp Unix em segundos ou data HTTP.
 Quando a cota chega a zero, novas consultas aguardam o reset (dados ainda em cache
 podem ser utilizados). Sem reset válido, utiliza-se uma pausa conservadora de
 60 segundos. Respostas 429 respeitam `Retry-After` em segundos ou data HTTP,
