@@ -106,6 +106,16 @@ public sealed class SkillChartData
     private static string Family(string? family) =>
         string.IsNullOrWhiteSpace(family) ? "Não informada" : family.Trim();
 
+    /// <summary>Skillset colour of a known skill, for cards that do not carry the ratings.</summary>
+    public static SKColor AxisColor(string axis) => SKColor.Parse(KnownColors[axis switch
+    {
+        "speed" or "speed_stamina" or "finger_control" => "tapping",
+        "density_reading" => "reading",
+        "slider_control" => "tech",
+        "accuracy" => "accuracy",
+        _ => "aim"
+    }]);
+
     private static string? TappingShade(string family, string axis)
     {
         if (!family.Equals("tapping", StringComparison.OrdinalIgnoreCase)) return null;

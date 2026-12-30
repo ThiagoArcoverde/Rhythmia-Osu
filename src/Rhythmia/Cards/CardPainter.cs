@@ -12,6 +12,8 @@ internal sealed class CardPainter : IDisposable
     public static readonly SKColor Muted = SKColor.Parse("#b8a4b3");
     public static readonly SKColor Panel = SKColor.Parse("#2b192b");
     public static readonly SKColor Grid = SKColor.Parse("#453449");
+    public static readonly SKColor Gold = SKColor.Parse("#ffd36e");
+    public static readonly SKColor Background = SKColor.Parse("#17111d");
     public static readonly SKColor Track = SKColor.Parse("#38283f");
     public static readonly CultureInfo Culture = CultureInfo.GetCultureInfo("pt-BR");
 
@@ -29,7 +31,7 @@ internal sealed class CardPainter : IDisposable
             ?? throw new InvalidOperationException("Não foi possível criar o cartão.");
         font = new SKFont(typeface, 22);
         boldFont = new SKFont(boldTypeface, 22);
-        Canvas.Clear(SKColor.Parse("#17111d"));
+        Canvas.Clear(Background);
     }
 
     public void Text(string value, float x, float y, float size, SKColor color, float maxWidth,
@@ -52,6 +54,42 @@ internal sealed class CardPainter : IDisposable
         outer.Inflate(4, 4);
         Rect(outer, ring, 22);
         SkillCardRenderer.DrawAvatar(Canvas, Paint, image, rect);
+    }
+
+    /// <summary>Beatmap cover cropped to the frame; without one, a plain tile with a star.</summary>
+    public void Cover(byte[]? image, SKRect frame, float radius)
+    {
+        Rect(frame, Track, radius);
+        using var bitmap = SkillCardRenderer.DecodeAvatar(image);
+        if (bitmap is null)
+        {
+            Star(new SKPoint(frame.MidX, frame.MidY), frame.Height / 5, Grid);
+            return;
+        }
+        var scale = Math.Max(frame.Width / bitmap.Width, frame.Height / bitmap.Height);
+        var (width, height) = (frame.Width / scale, frame.Height / scale);
+        var (left, top) = ((bitmap.Width - width) / 2, (bitmap.Height - height) / 2);
+        Canvas.Save();
+        using (var clip = new SKRoundRect(frame, radius, radius))
+            Canvas.ClipRoundRect(clip, SKClipOperation.Intersect, true);
+        Paint.Style = SKPaintStyle.Fill;
+        Paint.Color = SKColors.White;
+        Canvas.DrawBitmap(bitmap, new SKRect(left, top, left + width, top + height), frame,
+            new SKSamplingOptions(SKFilterMode.Linear), Paint);
+        Canvas.Restore();
+    }
+
+    public void Star(SKPoint center, float radius, SKColor color) =>
+        SkillCardRenderer.DrawStar(Canvas, Paint, center.X, center.Y, radius, color);
+
+    /// <summary>Draws a filled label that starts at <paramref name="left"/> and returns its right edge.</summary>
+    public float Tag(string value, float left, float top, float height, SKColor color)
+    {
+        boldFont.Size = height * 0.55f;
+        var right = left + Math.Min(boldFont.MeasureText(value), 240) + height;
+        Rect(new SKRect(left, top, right, top + height), color.WithAlpha(50), height / 2);
+        Text(value, (left + right) / 2, top + height * 0.69f, height * 0.55f, color, 240, SKTextAlign.Center, bold: true);
+        return right;
     }
 
     /// <summary>Draws a filled label that ends at <paramref name="right"/>.</summary>

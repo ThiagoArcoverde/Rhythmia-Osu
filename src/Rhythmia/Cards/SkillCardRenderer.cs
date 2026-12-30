@@ -309,7 +309,7 @@ public sealed partial class SkillCardRenderer
         }
     }
 
-    private static void DrawStar(SKCanvas canvas, SKPaint paint, float x, float y, float radius)
+    internal static void DrawStar(SKCanvas canvas, SKPaint paint, float x, float y, float radius, SKColor? color = null)
     {
         using var builder = new SKPathBuilder();
         for (var i = 0; i < 10; i++)
@@ -322,7 +322,7 @@ public sealed partial class SkillCardRenderer
         builder.Close();
         using var star = builder.Detach();
         paint.Style = SKPaintStyle.Fill;
-        paint.Color = Pink;
+        paint.Color = color ?? Pink;
         canvas.DrawPath(star, paint);
     }
 
@@ -409,7 +409,7 @@ public sealed partial class SkillCardRenderer
         canvas.Restore();
     }
 
-    private static SKBitmap? DecodeAvatar(byte[]? bytes)
+    internal static SKBitmap? DecodeAvatar(byte[]? bytes)
     {
         if (bytes is null || bytes.Length == 0 || bytes.Length > MaximumAvatarBytes) return null;
         try

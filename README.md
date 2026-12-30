@@ -111,10 +111,12 @@ instância do bot por banco. O cache HTTP é apenas em memória e se perde ao re
   skillsets alinhados em uma única linha horizontal.
 - `/overview [usuario]`: mostra avatar, país, rankings, PP, precisão, quantidade
   de jogadas e resumo retornado pela API em embed e cartão PNG.
-- `/recomendar [usuario] [foco] [estrelas_max] [mods] [treinar]`: até cinco beatmaps sugeridos pela
-  API, com dificuldade, mods, mapper, estimativas de precisão, FC e PP e link para
-  o osu!. `foco` é evoluir (padrão), farmar PP ou conforto; `mods` limita a NM, HR,
-  DT ou EZ (a API não devolve HD nem FL); `treinar` prioriza uma habilidade.
+- `/recomendar [usuario] [foco] [estrelas_max] [mods] [treinar]`: cartão PNG com até
+  cinco beatmaps sugeridos pela API, com capa, dificuldade, mod ou velocidade,
+  mapper e estimativas de precisão, FC e PP, mais os links para o osu! na mensagem.
+  Mapas sem ranking ou Loved aparecem sem PP, e um mapset nunca se repete. `foco` é
+  evoluir (padrão), farmar PP ou conforto; `mods` limita a NM, HR, DT ou EZ (a API
+  não devolve HD nem FL); `treinar` põe primeiro os mapas que treinam a habilidade.
 - `/evolucao [usuario]`: cartão PNG com a linha do tempo do overall e de cada
   habilidade (teto comprovado por jogadas, escala 0–100). Exige ao menos duas
   jogadas em momentos diferentes que tenham elevado alguma habilidade.

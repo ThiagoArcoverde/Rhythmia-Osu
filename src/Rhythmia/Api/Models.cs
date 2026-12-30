@@ -92,6 +92,8 @@ public sealed record RecommendationList
 public sealed record Recommendation
 {
     public long? BeatmapId { get; init; }
+    public long? SetId { get; init; }
+    public int? Status { get; init; }
     public string? Variant { get; init; }
     public double? Sr { get; init; }
     public string? Title { get; init; }

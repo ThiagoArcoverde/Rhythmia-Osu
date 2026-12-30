@@ -32,9 +32,27 @@ public sealed class PlayerInsightCommands(ProfileService profiles, IOsuApi api, 
         {
             var username = await profiles.SelectAsync(Context.User.Id, user?.Id);
             var recommendations = await api.GetRecommendationsAsync(username, focus, maxStars, mods, training);
+            var items = RecommendationCardRenderer.Select(recommendations, training);
             var embed = NewEmbed("Recomendações", username);
-            RecommendationFields.Add(embed, recommendations);
-            await FollowupAsync(embed: embed.Build(), allowedMentions: AllowedMentions.None);
+            if (items.Count == 0)
+            {
+                embed.WithDescription("Nenhum beatmap recomendado com esses critérios. Tente outros filtros.");
+                await FollowupAsync(embed: embed.Build(), allowedMentions: AllowedMentions.None);
+                return;
+            }
+            var avatar = avatars.DownloadAvatarAsync(recommendations.UserId);
+            var covers = new Dictionary<long, byte[]>();
+            var downloads = items.Where(item => item.SetId is > 0)
+                .Select(async item => (Id: item.SetId!.Value, Image: await avatars.DownloadBeatmapCoverAsync(item.SetId)));
+            foreach (var (id, cover) in await Task.WhenAll(downloads))
+            {
+                if (cover is not null) covers[id] = cover;
+            }
+            var png = RecommendationCardRenderer.Render(username,
+                RecommendationText.Criteria(focus, maxStars, mods, training), items, await avatar, covers);
+            using var image = new MemoryStream(png, writable: false);
+            embed.WithDescription(RecommendationText.Links(items)).WithImageUrl("attachment://recomendacoes.png");
+            await FollowupWithFileAsync(image, "recomendacoes.png", embed: embed.Build(), allowedMentions: AllowedMentions.None);
         });
 
     [SlashCommand("evolucao", "Veja como as habilidades do jogador mudaram com o tempo.", runMode: RunMode.Async)]

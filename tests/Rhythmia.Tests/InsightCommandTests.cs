@@ -74,24 +74,54 @@ public sealed class InsightCommandTests
     }
 
     [Fact]
-    public void RecommendationFieldsAreBoundedEscapedAndLinked()
+    public void RecommendationLinksAreBoundedEscapedAndNumbered()
     {
         var items = Enumerable.Range(1, 20).Select(id => new Recommendation
         {
-            BeatmapId = id, Title = new string('*', 5000), Creator = "@everyone", Variant = "NM"
+            BeatmapId = id, Song = new string('*', 5000), Artist = "@everyone", Version = "](https://evil.example)"
         }).ToList();
-        var embed = new EmbedBuilder().WithTitle("t");
-        RecommendationFields.Add(embed, new RecommendationList { UserId = 1, Items = items });
-        var built = embed.Build();
-        Assert.Equal(RecommendationFields.Maximum, built.Fields.Length);
-        Assert.True(built.Length < 6000);
-        Assert.Contains("https://osu.ppy.sh/beatmaps/1)", built.Fields[0].Value);
-        Assert.Contains("indisponível", built.Fields[0].Value);
-        Assert.DoesNotContain("@everyone", built.Fields[0].Value);
+        var selected = RecommendationCardRenderer.Select(new RecommendationList { UserId = 1, Items = items });
+        Assert.Equal(RecommendationCardRenderer.Maximum, selected.Count);
+        var links = RecommendationText.Links(selected);
+        Assert.True(links.Length < 4096);
+        Assert.StartsWith("**1.** [", links);
+        Assert.Contains("(https://osu.ppy.sh/beatmaps/5)", links);
+        Assert.DoesNotContain("@everyone", links);
+        Assert.DoesNotContain("[](https://evil", RecommendationText.Links([items[0] with { Song = null, Title = "](https://evil.example)" }]));
+        Assert.Empty(RecommendationCardRenderer.Select(new RecommendationList { UserId = 1, Items = [] }));
+        Assert.Equal("Foco: evoluir · mod DT · até 6,5 estrelas · treinar Flow Aim",
+            RecommendationText.Criteria("improve", 6.5, "DT", "flow_aim"));
+    }
 
-        var empty = new EmbedBuilder();
-        RecommendationFields.Add(empty, new RecommendationList { UserId = 1, Items = [] });
-        Assert.Contains("Nenhum beatmap", empty.Description);
+    [Fact]
+    public void RecommendationsPreferTheRequestedSkillAndNeverRepeatAMapset()
+    {
+        static Recommendation Map(long id, long set, string axis) => new()
+        {
+            BeatmapId = id, SetId = set, Reasons = [new() { Type = "strength_match", Axis = "speed" }, new() { Type = "stretch", Axis = axis }]
+        };
+        var list = new RecommendationList
+        {
+            UserId = 1, Items = [Map(1, 10, "accuracy"), Map(2, 20, "flow_aim"), Map(2, 20, "flow_aim"), Map(3, 30, "accuracy"), Map(4, 40, "flow_aim")]
+        };
+        Assert.Equal(new long?[] { 2, 4, 1, 3 }, RecommendationCardRenderer.Select(list, "flow_aim").Select(item => item.BeatmapId));
+        Assert.Equal(new long?[] { 1, 2, 3, 4 }, RecommendationCardRenderer.Select(list).Select(item => item.BeatmapId));
+    }
+
+    [Fact]
+    public void RecommendationCardRendersMissingDataAndOnlyRankedMapsAwardPp()
+    {
+        Assert.True(RecommendationCardRenderer.AwardsPp(new Recommendation { Status = 1 }));
+        Assert.All(new int?[] { null, -2, 0, 3, 4 }, status =>
+            Assert.False(RecommendationCardRenderer.AwardsPp(new Recommendation { Status = status })));
+        Assert.Equal(("1,15x", "DT", "—"), (RecommendationCardRenderer.ModLabel("@1.15"),
+            RecommendationCardRenderer.ModLabel("DT"), RecommendationCardRenderer.ModLabel(null)));
+        AssertPng(RecommendationCardRenderer.Render("p", "c", [new Recommendation { BeatmapId = 1 }]));
+        AssertPng(RecommendationCardRenderer.Render("p", "c", [new Recommendation
+        {
+            BeatmapId = 1, SetId = 7, Status = 4, Song = new string('x', 500), Reasons = [new() { Type = "stretch", Axis = "unknown" }],
+            Predicted = new() { EstAcc = 2, FcProb = double.NaN, ExpectedPp = double.PositiveInfinity }
+        }], [1, 2], new Dictionary<long, byte[]> { [7] = [1, 2, 3] }));
     }
 
     [Fact]
