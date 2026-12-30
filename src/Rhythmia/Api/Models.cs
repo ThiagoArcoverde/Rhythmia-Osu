@@ -18,6 +18,7 @@ public sealed record ProfileResponse
 
 public sealed record SkillSummary
 {
+    public long? UserId { get; init; }
     public double? Overall { get; init; }
     public double? OverallTopPercent { get; init; }
     public long? Population { get; init; }
@@ -56,6 +57,98 @@ public sealed record PlayerOverview
     public double? Accuracy { get; init; }
     public long? PlayCount { get; init; }
     public JsonElement Summary { get; init; }
+}
+
+public sealed record RecentPlayList
+{
+    public long? UserId { get; init; }
+    public List<RecentPlay>? Items { get; init; }
+}
+
+public sealed record RecentPlay
+{
+    public long? BeatmapId { get; init; }
+    public long? SetId { get; init; }
+    public string? Artist { get; init; }
+    public string? Title { get; init; }
+    public string? Version { get; init; }
+    public double? Sr { get; init; }
+    public double? Accuracy { get; init; }
+    public double? Pp { get; init; }
+    public long? MaxCombo { get; init; }
+    public long? Misses { get; init; }
+    public string? Grade { get; init; }
+    public bool? Passed { get; init; }
+    public List<string>? Mods { get; init; }
+    public DateTimeOffset? EndedAt { get; init; }
+}
+
+public sealed record RecommendationList
+{
+    public long? UserId { get; init; }
+    public List<Recommendation>? Items { get; init; }
+}
+
+public sealed record Recommendation
+{
+    public long? BeatmapId { get; init; }
+    public long? SetId { get; init; }
+    public int? Status { get; init; }
+    public string? Variant { get; init; }
+    public double? Sr { get; init; }
+    public string? Title { get; init; }
+    public string? Artist { get; init; }
+    public string? Song { get; init; }
+    public string? Version { get; init; }
+    public string? Creator { get; init; }
+    public RecommendationPrediction? Predicted { get; init; }
+    public List<RecommendationReason>? Reasons { get; init; }
+}
+
+/// <summary>Map facts as played, already adjusted to the requested mod or speed.</summary>
+public sealed record MapDetail
+{
+    public long? BeatmapId { get; init; }
+    public double? Bpm { get; init; }
+    public double? LengthS { get; init; }
+}
+
+public sealed record RecommendationPrediction
+{
+    public double? FcProb { get; init; }
+    public double? EstAcc { get; init; }
+    public double? ExpectedPp { get; init; }
+    public double? PpGain { get; init; }
+}
+
+public sealed record RecommendationReason
+{
+    public string? Type { get; init; }
+    public string? Axis { get; init; }
+}
+
+public sealed record SkillHistory
+{
+    public long? UserId { get; init; }
+    public DateTimeOffset? RatedFrom { get; init; }
+    public Dictionary<string, double>? Baseline { get; init; }
+    public double? BaselineOverall { get; init; }
+    public Dictionary<string, string>? Families { get; init; }
+    public List<SkillStep>? Steps { get; init; }
+    public long? EvidenceCount { get; init; }
+}
+
+public sealed record SkillStep
+{
+    public DateTimeOffset? At { get; init; }
+    public double? Overall { get; init; }
+    public List<SkillGain>? Gains { get; init; }
+}
+
+public sealed record SkillGain
+{
+    public string? Axis { get; init; }
+    public double? After { get; init; }
 }
 
 public static class ApiJson

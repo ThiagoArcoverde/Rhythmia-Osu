@@ -38,12 +38,14 @@ public static class DiscordText
 
     public static string Integer(long? value) => value?.ToString("N0", Portuguese) ?? "Não informado";
 
-    public static string Facts(JsonElement value)
+    public static string Facts(JsonElement value) => Safe(PlainFacts(value), 850);
+
+    public static string PlainFacts(JsonElement value)
     {
         var output = new StringBuilder();
         var remaining = 24;
         Append(value, output, 0, ref remaining);
-        return Safe(output.ToString(), 850);
+        return string.IsNullOrWhiteSpace(output.ToString()) ? "Não informado" : output.ToString();
     }
 
     private static void Append(JsonElement value, StringBuilder output, int depth, ref int remaining)

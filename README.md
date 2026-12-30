@@ -8,7 +8,8 @@ não utiliza endpoints `/me`.
 
 - SDK .NET 10 para compilar; runtime .NET 10 para executar uma publicação.
 - Aplicação com bot no [Discord Developer Portal](https://discord.com/developers/applications).
-- Acesso HTTPS ao Discord, à API e, opcionalmente, a `a.ppy.sh` para avatares.
+- Acesso HTTPS ao Discord, à API e, opcionalmente, a `a.ppy.sh` para avatares
+  e `assets.ppy.sh` para capas de beatmaps.
 - No Linux, fontes instaladas (por exemplo, DejaVu Sans / `fonts-dejavu-core`
   no Ubuntu). O projeto inclui `SkiaSharp.NativeAssets.Linux.NoDependencies`
   para renderização nativa sem dependência de fontconfig. Use Linux com glibc;
@@ -16,29 +17,40 @@ não utiliza endpoints `/me`.
 
 ## Configuração
 
-Use `.env.example` como referência, sem colocar credenciais no arquivo de exemplo.
-Configure as variáveis no ambiente do processo ou no gerenciador de segredos da
-hospedagem. **O bot não carrega arquivos `.env` automaticamente.**
+O bot lê `appsettings.json` e `appsettings.Local.json` no diretório da aplicação.
+Para desenvolvimento, edite `src/Rhythmia/appsettings.Local.json`, ignorado pelo Git;
+o build copia esse arquivo para o diretório de saída. As variáveis de ambiente têm
+precedência sobre o arquivo local, que por sua vez prevalece sobre `appsettings.json`.
+Os valores dos arquivos JSON devem ser strings ou `null`. Se o arquivo local ainda não
+existir, crie-o com este formato e substitua o valor pelo token do bot:
 
-| Variável | Descrição |
-| --- | --- |
-| `DISCORD_TOKEN` | Obrigatória: token do bot, fornecido pelo ambiente. |
-| `OSU_API_KEY` | Opcional: chave enviada exclusivamente no cabeçalho `X-API-Key` da API. |
-| `SQLITE_PATH` | Caminho do banco; padrão `data/rhythmia.db`, relativo ao diretório de execução. |
-| `CACHE_TTL_SECONDS` | Expiração do cache em segundos; inteiro positivo, padrão `300`. |
-| `DISCORD_GUILD_ID` | Opcional: ID do servidor de desenvolvimento para registro imediato dos comandos. Sem ele, registro global. |
+```json
+{
+  "DiscordToken": "SEU_TOKEN"
+}
+```
 
-Nunca adicione token ou chave ao código, ao README ou ao controle de versão.
-O `.gitignore` exclui arquivos de ambiente e bancos locais. O SQLite guarda
+| Variável | Campo JSON | Descrição |
+| --- | --- | --- |
+| `DISCORD_TOKEN` | `DiscordToken` | Obrigatório: token do bot. |
+| `OSU_API_KEY` | `OsuApiKey` | Opcional: chave enviada exclusivamente no cabeçalho `X-API-Key` da API. |
+| `SQLITE_PATH` | `SqlitePath` | Caminho do banco; padrão `data/rhythmia.db`, relativo ao diretório de execução. |
+| `CACHE_TTL_SECONDS` | `CacheTtlSeconds` | Expiração do cache em segundos; inteiro positivo, padrão `300`. |
+| `DISCORD_GUILD_ID` | `DiscordGuildId` | Opcional: ID do servidor de desenvolvimento para registro imediato dos comandos. Sem ele, registro global. |
+
+Nunca adicione token ou chave ao código, ao README, ao `appsettings.json` compartilhado
+ou ao controle de versão. O arquivo local é copiado para o diretório de build, mas
+não para a publicação; em produção, prefira variáveis de ambiente ou um gerenciador
+de segredos. O bot não carrega arquivos `.env` automaticamente. O SQLite guarda
 **somente o ID do Discord e o nome cadastrado do osu!**, não credenciais.
 
 ### Registro dos comandos
 
-1. Crie o bot no Developer Portal e configure seu token no ambiente.
+1. Crie o bot no Developer Portal e configure seu token no arquivo local ou no ambiente.
 2. Na instalação OAuth2, selecione os escopos `bot` e `applications.commands`.
 3. Conceda permissões para visualizar canais, enviar mensagens, inserir links
    (embeds) e anexar arquivos; não é necessário conceder Administrador.
-4. Convide o bot ao servidor e execute-o. Ele registra os quatro comandos ao
+4. Convide o bot ao servidor e execute-o. Ele registra os sete comandos ao
    conectar. Comandos globais podem demorar para aparecer; use
    `DISCORD_GUILD_ID` durante desenvolvimento. Ao trocar entre registros de
    servidor e globais, remova comandos antigos no Discord se aparecerem duplicados.
@@ -47,7 +59,7 @@ Não são necessários intents privilegiados nem acesso ao conteúdo das mensage
 
 ## Executar e testar
 
-Na raiz do repositório, com as variáveis configuradas:
+Na raiz do repositório, com o arquivo local ou as variáveis configuradas:
 
 ```sh
 dotnet restore Rhythmia.sln
@@ -83,14 +95,36 @@ instância do bot por banco. O cache HTTP é apenas em memória e se perde ao re
   é privada. Isso é uma associação informada pelo usuário, **não uma prova de
   propriedade da conta osu!**.
 - `/perfil [usuario]`: apresenta níveis/habilidades, confiança, tetos demonstrados,
-  características e data da análise.
+  características e data da análise em cartão PNG.
 - `/skills [usuario]`: combina `/skills` e `/overview` em um PNG horizontal,
-  escuro com detalhes rosa e identidade própria Rhythmia. Radar de escala fixa
-  0–100, barras das cinco maiores skills, cores por família e preferências.
+  escuro com detalhes rosa, cabeçalho destacado e informações no fundo principal.
+  Exibe overall em destaque com um selo Top X% ao lado, radar de escala fixa
+  0–100 com nomes ao redor (ou em colunas para mais de 12 eixos),
+  barras das cinco maiores skills, cores por skillset com tons para cada
+  skill e até três cards compactos lado a lado de jogadas das últimas 24 horas
+  (incluindo falhas), com título, artista, dificuldade, grade ou falha, SR,
+  precisão, PP, combo, misses e mods em cards mais altos.
+  Cada card usa a capa do beatmap como fundo quando disponível.
+  A API pode não retornar jogadas nesse período; falhas da consulta
+  são indicadas no cartão. Abaixo do radar ficam Star Rating confortável
+  (`sr_comfort`), Peak Star Rating (`sr_peak`) e faixa de AR, seguidos pelos
+  skillsets alinhados em uma única linha horizontal.
 - `/overview [usuario]`: mostra avatar, país, rankings, PP, precisão, quantidade
-  de jogadas e resumo retornado pela API.
+  de jogadas e resumo retornado pela API em cartão PNG.
+- `/recomendar [usuario] [foco] [estrelas_max] [mods] [treinar]`: cartão PNG com até
+  cinco beatmaps sugeridos pela API, com capa, dificuldade, duração, BPM, mod ou velocidade,
+  mapper e estimativas de precisão, FC e PP, mais um botão para abrir cada mapa.
+  Mapas sem ranking ou Loved aparecem sem PP, e um mapset nunca se repete. `foco` é
+  evoluir (padrão), farmar PP ou conforto; `mods` limita a NM, HR, DT ou EZ (a API
+  não devolve HD nem FL); `treinar` põe primeiro os mapas que treinam a habilidade.
+- `/evolucao [usuario]`: cartão PNG com a linha do tempo do overall e de cada
+  habilidade (teto comprovado por jogadas, escala 0–100). Exige ao menos duas
+  jogadas em momentos diferentes que tenham elevado alguma habilidade.
+- `/comparar usuario [outro]`: cartão PNG com radar sobreposto e valores por
+  habilidade de dois jogadores cadastrados. Sem `outro`, compara quem executa com
+  `usuario`. O radar usa apenas habilidades avaliadas para os dois.
 
-Nas três consultas, `usuario` é uma menção do Discord. Sem menção, usa-se o
+Em `/perfil`, `/skills`, `/overview`, `/recomendar` e `/evolucao`, `usuario` é uma menção do Discord. Sem menção, usa-se o
 cadastro de quem executa; com menção, somente o cadastro da pessoa mencionada,
 sem fallback silencioso. Campos ausentes aparecem como indisponíveis. As
 consultas são adiadas enquanto a API e o renderizador trabalham.
@@ -101,26 +135,32 @@ Base: `https://osu-api.animefootballtcg.store`
 
 Documentação: `https://osu-api.animefootballtcg.store/docs`
 
-**Limitação:** a documentação estava inacessível por falha de resolução DNS no
-ambiente de implementação. Esta versão segue exclusivamente os contratos
-resumidos do enunciado; não foi possível confirmar respostas reais ou custos
-atuais. `ability`, `demonstrated`, `confidence`, `traits`, `strongest` e `summary`
-preservam o JSON recebido, pois suas estruturas internas não foram especificadas.
-Os embeds apresentam os fatos disponíveis sem presumir subcampos; um resumo dos
-top plays só pode mostrar o que a API realmente fornecer em `summary`.
+O esquema público e uma resposta real de `/skills` foram consultados para confirmar
+os campos de ratings e preferências. `ability`, `demonstrated`, `confidence`,
+`traits`, `strongest` e `summary` preservam o JSON recebido sem pressupor sua
+estrutura interna.
+Os cartões apresentam os fatos disponíveis sem presumir subcampos; textos longos
+podem ser abreviados.
+Um resumo dos top plays só pode mostrar o que a API realmente fornecer em `summary`.
 
 Endpoints utilizados:
 
 - `GET /api/v1/players/{username}`
 - `GET /api/v1/players/{username}/skills`
 - `GET /api/v1/players/{username}/overview`
+- `GET /api/v1/players/{username}/recent-plays` (últimas 24 horas, incluindo falhas)
+- `GET /api/v1/players/{username}/recommendations`
+- `GET /api/v1/players/{username}/skill-history`
 - `GET /api/v1/limits` (consulta de cotas e custos na inicialização; falhas não impedem o bot de conectar)
 
 Nomes são codificados como um único segmento da URL. A chave é opcional para
 consulta. Não há tentativas automáticas de repetir consultas que consomem cota.
-As requisições são serializadas, têm timeout e cache com expiração e tamanho
+Consultas a caminhos diferentes rodam em paralelo (até 6 simultâneas); chamadas
+simultâneas ao mesmo caminho compartilham uma única requisição. Há timeout de 90
+segundos por requisição e cache com expiração e tamanho
 limitado. São respeitados `X-RateLimit-Limit`, `X-RateLimit-Remaining` e
-`X-RateLimit-Reset`; o reset aceita timestamp Unix em segundos ou data HTTP.
+`X-RateLimit-Reset`; o reset aceita segundos restantes (formato atual da API),
+timestamp Unix em segundos ou data HTTP.
 Quando a cota chega a zero, novas consultas aguardam o reset (dados ainda em cache
 podem ser utilizados). Sem reset válido, utiliza-se uma pausa conservadora de
 60 segundos. Respostas 429 respeitam `Retry-After` em segundos ou data HTTP,

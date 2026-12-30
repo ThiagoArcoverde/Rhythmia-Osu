@@ -19,7 +19,7 @@ public static class Program
     public static async Task<int> Main()
     {
         BotSettings settings;
-        try { settings = BotSettings.FromEnvironment(); }
+        try { settings = BotSettings.FromAppSettings(AppContext.BaseDirectory); }
         catch (InvalidOperationException exception)
         {
             Console.Error.WriteLine(exception.Message);
@@ -32,7 +32,7 @@ public static class Program
         try
         {
             using var http = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false })
-                { Timeout = TimeSpan.FromSeconds(30) };
+                { Timeout = OsuApiClient.RequestTimeout + TimeSpan.FromSeconds(10) };
             using var avatars = new AvatarDownloader();
             using var client = new DiscordSocketClient(new DiscordSocketConfig
             {

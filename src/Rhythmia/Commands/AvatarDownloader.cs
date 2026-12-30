@@ -5,13 +5,18 @@ namespace Rhythmia.Commands;
 public sealed class AvatarDownloader : IDisposable
 {
     private const int MaxBytes = 1024 * 1024;
-    private readonly HttpClient http = new(new HttpClientHandler
+    private readonly HttpClient http;
+
+    public AvatarDownloader(HttpMessageHandler? handler = null)
     {
-        AllowAutoRedirect = false,
-        UseCookies = false,
-        Credentials = null,
-        AutomaticDecompression = DecompressionMethods.None
-    }) { Timeout = TimeSpan.FromSeconds(5) };
+        http = new HttpClient(handler ?? new HttpClientHandler
+        {
+            AllowAutoRedirect = false,
+            UseCookies = false,
+            Credentials = null,
+            AutomaticDecompression = DecompressionMethods.None
+        }) { Timeout = TimeSpan.FromSeconds(5) };
+    }
 
     public static bool IsAllowed(string? url) =>
         Uri.TryCreate(url, UriKind.Absolute, out var uri) &&
@@ -19,9 +24,28 @@ public sealed class AvatarDownloader : IDisposable
         string.Equals(uri.IdnHost, "a.ppy.sh", StringComparison.OrdinalIgnoreCase) &&
         uri.Port == 443 && string.IsNullOrEmpty(uri.UserInfo);
 
-    public async Task<byte[]?> DownloadAsync(string? url)
+    public Task<byte[]?> DownloadAsync(string? url) =>
+        IsAllowed(url) ? DownloadImageAsync(url!) : Task.FromResult<byte[]?>(null);
+
+    public Task<byte[]?> DownloadAvatarAsync(long? userId) =>
+        userId is > 0 ? DownloadAsync($"https://a.ppy.sh/{userId.Value}") : Task.FromResult<byte[]?>(null);
+
+    public Task<byte[]?> DownloadBeatmapCoverAsync(long? setId) => DownloadCoverAsync(setId, "list@2x");
+
+    /// <summary>The wide version, for covers that span a whole card.</summary>
+    public Task<byte[]?> DownloadBeatmapBannerAsync(long? setId) => DownloadCoverAsync(setId, "cover@2x");
+
+    private async Task<byte[]?> DownloadCoverAsync(long? setId, string variant)
     {
-        if (!IsAllowed(url)) return null;
+        if (setId is null or <= 0) return null;
+        var image = await DownloadImageAsync($"https://assets.ppy.sh/beatmaps/{setId.Value}/covers/{variant}.jpg");
+        if (image is null)
+            Console.Error.WriteLine($"Capa do beatmapset {setId.Value} indisponível.");
+        return image;
+    }
+
+    private async Task<byte[]?> DownloadImageAsync(string url)
+    {
         try
         {
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
