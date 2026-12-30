@@ -426,7 +426,7 @@ public sealed class CardTests
     {
         using var bitmap = SKBitmap.Decode(new SkillCardRenderer().Render(Summary(3), new PlayerOverview()));
         var background = SKColor.Parse("#17111d");
-        Assert.Equal(SKColor.Parse("#2b192b"), bitmap.GetPixel(500, 60));
+        Assert.NotEqual(background, bitmap.GetPixel(500, 60));
         Assert.Equal(background, bitmap.GetPixel(30, 180));
         Assert.Equal(background, bitmap.GetPixel(810, 250));
         Assert.Equal(background, bitmap.GetPixel(1400, 250));
@@ -468,6 +468,22 @@ public sealed class CardTests
         Assert.False(RegionDiffers(card, changedTop, 846, 225, 1020, 290));
         Assert.True(RegionDiffers(card, changedScore, 846, 225, 1020, 290));
         Assert.False(RegionDiffers(card, changedTop, 846, 180, 1428, 220));
+    }
+
+    [Fact]
+    public void TinyPercentilesAreShownAsBelowTheSmallestPrintableValue()
+    {
+        var renderer = new SkillCardRenderer();
+        byte[] Card(double top) => renderer.Render(new SkillSummary
+        {
+            Overall = 90,
+            OverallTopPercent = top,
+            Ratings = [new SkillRating { Axis = "speed", Value = 90, TopPercent = top }]
+        }, new PlayerOverview());
+
+        Assert.Equal(Card(0), Card(0.004));
+        Assert.Equal(Card(0), Card(0.0099));
+        Assert.NotEqual(Card(0), Card(0.01));
     }
 
     [Theory]
@@ -573,18 +589,22 @@ public sealed class CardTests
         var skills = new SkillSummary
         {
             Overall = 76.4,
-            OverallTopPercent = 12.8,
+            OverallTopPercent = 0.002,
             Population = 45231,
             Strongest = strongest.RootElement.Clone(),
             Ratings =
             [
-                new SkillRating { Axis = "Precision", Family = "Aim", Value = 71, TopPercent = 18.2 },
-                new SkillRating { Axis = "Flow aim", Family = "Aim", Value = 82, TopPercent = 9.1 },
-                new SkillRating { Axis = "Reading", Family = "Reading", Value = 91, TopPercent = 3.5 },
-                new SkillRating { Axis = "Stamina", Family = "Speed", Value = 65, TopPercent = 25.3 },
-                new SkillRating { Axis = "Finger control", Family = "Speed", Value = 78, TopPercent = 11.4 },
-                new SkillRating { Axis = "Consistency", Family = "Control", Value = 73, TopPercent = 15.6 },
-                new SkillRating { Axis = "Rhythm", Family = "Control", Value = 85, TopPercent = 6.3 }
+                new SkillRating { Axis = "snap_aim", Family = "aim", Value = 71, TopPercent = 8.2 },
+                new SkillRating { Axis = "flow_aim", Family = "aim", Value = 64, TopPercent = 14.1 },
+                new SkillRating { Axis = "wide_angle_aim", Family = "aim", Value = 68, TopPercent = 11.9 },
+                new SkillRating { Axis = "precision", Family = "aim", Value = 52, TopPercent = 25.3 },
+                new SkillRating { Axis = "aim_stamina", Family = "aim", Value = 61, TopPercent = 17.4 },
+                new SkillRating { Axis = "speed", Family = "tapping", Value = 93, TopPercent = 0.004 },
+                new SkillRating { Axis = "speed_stamina", Family = "tapping", Value = 79, TopPercent = 2.6 },
+                new SkillRating { Axis = "finger_control", Family = "tapping", Value = 66, TopPercent = 12.8 },
+                new SkillRating { Axis = "density_reading", Family = "reading", Value = 85, TopPercent = 0.9 },
+                new SkillRating { Axis = "slider_control", Family = "tech", Value = 55, TopPercent = 31.5 },
+                new SkillRating { Axis = "accuracy", Family = "accuracy", Value = 88, TopPercent = 0.35 }
             ],
             Preferences = new SkillPreferences { SrComfort = 5.7, SrPeak = 7.2, ArLow = 8, ArHigh = 10.3, LengthS = 145 }
         };

@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Discord;
 using Discord.Interactions;
 using Rhythmia.Api;
@@ -24,15 +25,18 @@ public sealed class OsuCommands(ProfileService profiles, IOsuApi api, SkillCardR
         {
             var username = await profiles.SelectAsync(Context.User.Id, user?.Id);
             var profile = await api.GetProfileAsync(username);
-            var embed = NewEmbed("Perfil", profile.Username ?? username)
-                .AddField("Ranking global", DiscordText.Integer(profile.GlobalRank), true)
-                .AddField("PP", DiscordText.Number(profile.Pp), true)
-                .AddField("Habilidade", DiscordText.Facts(profile.Ability))
-                .AddField("Confiança", DiscordText.Facts(profile.Confidence))
-                .AddField("Habilidade demonstrada", DiscordText.Facts(profile.Demonstrated))
-                .AddField("Características", DiscordText.Facts(profile.Traits))
-                .AddField("Data do cálculo", profile.ComputedAt?.ToUniversalTime().ToString("dd/MM/yyyy HH:mm 'UTC'") ?? "Não informado");
-            var png = cards.RenderProfile(profile with { Username = profile.Username ?? username });
+            var embed = NewEmbed("Perfil", profile.Username ?? username);
+            byte[]? avatar = null;
+            try
+            {
+                var overview = await api.GetOverviewAsync(username);
+                avatar = await avatars.DownloadAsync(overview.AvatarUrl);
+            }
+            catch (ApiException exception)
+            {
+                Console.Error.WriteLine($"Avatar indisponível: {exception.Message}");
+            }
+            var png = cards.RenderProfile(profile with { Username = profile.Username ?? username }, avatar);
             using var image = new MemoryStream(png, writable: false);
             embed.WithImageUrl("attachment://perfil.png");
             await FollowupWithFileAsync(image, "perfil.png", embed: embed.Build(), allowedMentions: AllowedMentions.None);
@@ -44,18 +48,11 @@ public sealed class OsuCommands(ProfileService profiles, IOsuApi api, SkillCardR
         {
             var username = await profiles.SelectAsync(Context.User.Id, user?.Id);
             var overview = await api.GetOverviewAsync(username);
-            var embed = NewEmbed("Resumo", overview.Username ?? username)
-                .AddField("País", DiscordText.Safe(overview.CountryCode, 30), true)
-                .AddField("Ranking global", DiscordText.Integer(overview.GlobalRank), true)
-                .AddField("Ranking no país", DiscordText.Integer(overview.CountryRank), true)
-                .AddField("PP", DiscordText.Number(overview.Pp), true)
-                .AddField("Precisão", DiscordText.Number(overview.Accuracy, "%"), true)
-                .AddField("Jogadas", DiscordText.Integer(overview.PlayCount), true)
-                .AddField("Resumo", DiscordText.Facts(overview.Summary));
-            if (AvatarDownloader.IsAllowed(overview.AvatarUrl) && overview.AvatarUrl!.Length <= 2048)
-                embed.WithThumbnailUrl(overview.AvatarUrl);
+            var embed = NewEmbed("Resumo", overview.Username ?? username);
             var avatar = await avatars.DownloadAsync(overview.AvatarUrl);
-            var png = cards.RenderOverview(overview with { Username = overview.Username ?? username }, avatar);
+            var cover = NewestSetId(overview.Summary) is { } setId
+                ? await avatars.DownloadBeatmapCoverAsync(setId) : null;
+            var png = cards.RenderOverview(overview with { Username = overview.Username ?? username }, avatar, cover);
             using var image = new MemoryStream(png, writable: false);
             embed.WithImageUrl("attachment://overview.png");
             await FollowupWithFileAsync(image, "overview.png", embed: embed.Build(), allowedMentions: AllowedMentions.None);
@@ -94,6 +91,11 @@ public sealed class OsuCommands(ProfileService profiles, IOsuApi api, SkillCardR
                 text: $"Habilidades de **{DiscordText.Safe(overview.Username ?? username, 200)}**.",
                 allowedMentions: AllowedMentions.None);
         });
+
+    private static long? NewestSetId(JsonElement summary) =>
+        summary.ValueKind == JsonValueKind.Object && summary.TryGetProperty("newest", out var newest) &&
+        newest.ValueKind == JsonValueKind.Object && newest.TryGetProperty("set_id", out var id) &&
+        id.ValueKind == JsonValueKind.Number && id.TryGetInt64(out var value) && value > 0 ? value : null;
 
     private async Task RunAsync(Func<Task> action, bool ephemeral = false)
     {
