@@ -28,6 +28,11 @@ public sealed class OsuApiClient : IOsuApi, IDisposable
     // Cold analyses have been observed to take more than 25 seconds.
     public static readonly TimeSpan RequestTimeout = TimeSpan.FromSeconds(90);
 
+    // The API only recomputes these now and then, and they are the most expensive answers.
+    public static readonly TimeSpan SlowDataTtl = TimeSpan.FromMinutes(30);
+    // Expired answers stay around this long, to be used while the quota is exhausted.
+    public static readonly TimeSpan StaleLimit = TimeSpan.FromHours(24);
+
     public long? RateLimit { get { lock (sync) return rateLimit; } }
     public long? RateLimitRemaining { get { lock (sync) return rateLimitRemaining; } }
     public DateTimeOffset? RateLimitReset { get { lock (sync) return rateLimitReset; } }
@@ -77,11 +82,11 @@ public sealed class OsuApiClient : IOsuApi, IDisposable
         var filtered = maxStars is not null || mods is not null || targetAxis is not null;
         return GetAsync<RecommendationList>(path, cancellationToken, filtered
             ? "Nenhum mapa encontrado com esses filtros, ou a análise do jogador ainda não está disponível. Tente afrouxar os filtros."
-            : null);
+            : null, SlowDataTtl);
     }
 
     public Task<SkillHistory> GetSkillHistoryAsync(string username, CancellationToken cancellationToken = default) =>
-        GetAsync<SkillHistory>(PlayerPath(username) + "/skill-history", cancellationToken);
+        GetAsync<SkillHistory>(PlayerPath(username) + "/skill-history", cancellationToken, ttl: SlowDataTtl);
 
     public Task<MapDetail> GetMapDetailAsync(string username, long beatmapId, string? variant = null,
         CancellationToken cancellationToken = default)
@@ -110,8 +115,10 @@ public sealed class OsuApiClient : IOsuApi, IDisposable
         "finger_control", "density_reading", "slider_control", "accuracy"
     };
 
-    private async Task<T> GetAsync<T>(string path, CancellationToken cancellationToken, string? notFoundMessage = null)
+    private async Task<T> GetAsync<T>(string path, CancellationToken cancellationToken, string? notFoundMessage = null,
+        TimeSpan? ttl = null)
     {
+        var lifetime = ttl > cacheTtl ? ttl.Value : cacheTtl;
         cancellationToken.ThrowIfCancellationRequested();
         JsonElement? hit = null;
         Flight? flight = null;
@@ -124,7 +131,7 @@ public sealed class OsuApiClient : IOsuApi, IDisposable
                 if (!flights.TryGetValue(path, out flight))
                 {
                     var created = new Flight();
-                    created.Response = new Lazy<Task<JsonElement>>(() => FetchAsync<T>(path, created, notFoundMessage));
+                    created.Response = new Lazy<Task<JsonElement>>(() => FetchAsync<T>(path, created, notFoundMessage, lifetime));
                     flights[path] = flight = created;
                 }
                 flight.Waiters++;
@@ -137,10 +144,24 @@ public sealed class OsuApiClient : IOsuApi, IDisposable
         {
             return Deserialize<T>(await flight.Response.Value.WaitAsync(cancellationToken));
         }
+        catch (ApiException exception) when (exception.RetryAfter is not null && FindStale(path) is not null)
+        {
+            var stale = FindStale(path)!;
+            var result = Deserialize<T>(stale.Json);
+            return result is ApiResult known
+                ? (T)(object)(known with { StaleFor = clock.GetUtcNow() - stale.Fetched })
+                : result;
+        }
         finally
         {
             Leave(path, flight);
         }
+    }
+
+    private CacheEntry? FindStale(string path)
+    {
+        lock (sync)
+            return cache.TryGetValue(path, out var entry) && entry.Fetched + StaleLimit > clock.GetUtcNow() ? entry : null;
     }
 
     // The shared request is aborted only when no caller is waiting for it anymore.
@@ -157,7 +178,7 @@ public sealed class OsuApiClient : IOsuApi, IDisposable
             flight.Abort.Cancel();
     }
 
-    private async Task<JsonElement> FetchAsync<T>(string path, Flight flight, string? notFoundMessage)
+    private async Task<JsonElement> FetchAsync<T>(string path, Flight flight, string? notFoundMessage, TimeSpan lifetime)
     {
         var cancellationToken = flight.Abort.Token;
         var entered = false;
@@ -218,11 +239,12 @@ public sealed class OsuApiClient : IOsuApi, IDisposable
             Deserialize<T>(json);
             lock (sync)
             {
-                foreach (var key in cache.Where(x => x.Value.Expires <= now).Select(x => x.Key).ToArray())
+                foreach (var key in cache.Where(x => x.Value.Fetched + StaleLimit <= now && x.Value.Expires <= now).Select(x => x.Key).ToArray())
                     cache.Remove(key);
                 if (cache.Count >= 256)
                     cache.Remove(cache.MinBy(x => x.Value.Expires).Key);
-                cache[path] = new CacheEntry(json, clock.GetUtcNow() + cacheTtl);
+                var fetched = clock.GetUtcNow();
+                cache[path] = new CacheEntry(json, fetched, fetched + lifetime);
             }
             return json;
         }
@@ -331,7 +353,7 @@ public sealed class OsuApiClient : IOsuApi, IDisposable
 
     public void Dispose() => concurrency.Dispose();
 
-    private sealed record CacheEntry(JsonElement Json, DateTimeOffset Expires);
+    private sealed record CacheEntry(JsonElement Json, DateTimeOffset Fetched, DateTimeOffset Expires);
 
     private sealed class Flight
     {

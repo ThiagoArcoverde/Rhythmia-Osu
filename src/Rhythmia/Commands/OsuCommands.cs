@@ -30,7 +30,7 @@ public sealed class OsuCommands(ProfileService profiles, IOsuApi api, SkillCardR
             using var image = new MemoryStream(png, writable: false);
             // Outside an embed Discord shows the card much larger.
             await FollowupWithFileAsync(image, "perfil.png",
-                text: $"Perfil de **{DiscordText.Safe(profile.Username ?? username, 200)}**.",
+                text: $"Perfil de **{DiscordText.Safe(profile.Username ?? username, 200)}**." + DiscordText.StaleNotice(profile),
                 allowedMentions: AllowedMentions.None);
         });
 
@@ -47,7 +47,7 @@ public sealed class OsuCommands(ProfileService profiles, IOsuApi api, SkillCardR
                 await avatar, await newest, await oldest);
             using var image = new MemoryStream(png, writable: false);
             await FollowupWithFileAsync(image, "overview.png",
-                text: $"Resumo de **{DiscordText.Safe(overview.Username ?? username, 200)}**.",
+                text: $"Resumo de **{DiscordText.Safe(overview.Username ?? username, 200)}**." + DiscordText.StaleNotice(overview),
                 allowedMentions: AllowedMentions.None);
         });
 
@@ -68,7 +68,7 @@ public sealed class OsuCommands(ProfileService profiles, IOsuApi api, SkillCardR
             var png = cards.Render(skills, overview, await avatarTask, recentPlays, covers);
             using var image = new MemoryStream(png, writable: false);
             await FollowupWithFileAsync(image, "habilidades.png",
-                text: $"Habilidades de **{DiscordText.Safe(overview.Username ?? username, 200)}**.",
+                text: $"Habilidades de **{DiscordText.Safe(overview.Username ?? username, 200)}**." + DiscordText.StaleNotice(skills, overview),
                 allowedMentions: AllowedMentions.None);
         });
 

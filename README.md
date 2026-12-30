@@ -36,13 +36,16 @@ existir, crie-o com este formato e substitua o valor pelo token do bot:
 | `OSU_API_KEY` | `OsuApiKey` | Opcional: chave enviada exclusivamente no cabeçalho `X-API-Key` da API. |
 | `SQLITE_PATH` | `SqlitePath` | Caminho do banco; padrão `data/rhythmia.db`, relativo ao diretório de execução. |
 | `CACHE_TTL_SECONDS` | `CacheTtlSeconds` | Expiração do cache em segundos; inteiro positivo, padrão `300`. |
+| `IMAGE_CACHE_DAYS` | `ImageCacheDays` | Dias sem uso até uma imagem ser apagada do disco; padrão `60`. |
+| `IMAGE_CACHE_MAX_MB` | `ImageCacheMaxMb` | Tamanho máximo das imagens em disco, em MB; padrão `2048`. |
 | `DISCORD_GUILD_ID` | `DiscordGuildId` | Opcional: ID do servidor de desenvolvimento para registro imediato dos comandos. Sem ele, registro global. |
 
 Nunca adicione token ou chave ao código, ao README, ao `appsettings.json` compartilhado
 ou ao controle de versão. O arquivo local é copiado para o diretório de build, mas
 não para a publicação; em produção, prefira variáveis de ambiente ou um gerenciador
 de segredos. O bot não carrega arquivos `.env` automaticamente. O SQLite guarda
-**somente o ID do Discord e o nome cadastrado do osu!**, não credenciais.
+**somente o ID do Discord, o nome cadastrado do osu! e a duração e o BPM dos mapas
+recomendados**, não credenciais.
 
 ### Registro dos comandos
 
@@ -88,6 +91,12 @@ permissão de escrita no diretório. Não use o sistema de arquivos efêmero de 
 contêiner para os cadastros. Faça backups consistentes do banco e execute uma
 instância do bot por banco. O cache HTTP é apenas em memória e se perde ao reiniciar.
 
+Capas dos mapas e fotos dos jogadores ficam nas pastas `covers` e `avatars`, ao lado
+do banco. Podem ser apagadas e não precisam de backup: o bot baixa tudo de novo. Ao
+iniciar e uma vez por dia, saem as imagens sem uso há mais de `IMAGE_CACHE_DAYS` e,
+acima de `IMAGE_CACHE_MAX_MB`, as que estão há mais tempo sem uso. As fotos são
+renovadas a cada 24 horas.
+
 ## Comandos
 
 - `/cadastrar usuario_osu`: valida o perfil pela API antes de associá-lo à conta
@@ -117,6 +126,7 @@ instância do bot por banco. O cache HTTP é apenas em memória e se perde ao re
   Mapas sem ranking ou Loved aparecem sem PP, e um mapset nunca se repete. `foco` é
   evoluir (padrão), farmar PP ou conforto; `mods` limita a NM, HR, DT ou EZ (a API
   não devolve HD nem FL); `treinar` põe primeiro os mapas que treinam a habilidade.
+  Cada pessoa pode usar o comando uma vez a cada 30 segundos.
 - `/evolucao [usuario]`: cartão PNG com a linha do tempo do overall e de cada
   habilidade (teto comprovado por jogadas, escala 0–100). Exige ao menos duas
   jogadas em momentos diferentes que tenham elevado alguma habilidade.
@@ -161,8 +171,11 @@ segundos por requisição e cache com expiração e tamanho
 limitado. São respeitados `X-RateLimit-Limit`, `X-RateLimit-Remaining` e
 `X-RateLimit-Reset`; o reset aceita segundos restantes (formato atual da API),
 timestamp Unix em segundos ou data HTTP.
-Quando a cota chega a zero, novas consultas aguardam o reset (dados ainda em cache
-podem ser utilizados). Sem reset válido, utiliza-se uma pausa conservadora de
+Evolução e recomendações ficam em cache por 30 minutos; o resto segue `CACHE_TTL_SECONDS`.
+Duração e BPM são guardados no SQLite por mapa e mod durante 90 dias e servem para
+todos os jogadores: com os mapas já conhecidos, `/recomendar` custa 5 unidades em vez de 15.
+Quando a cota chega a zero, novas consultas aguardam o reset. Enquanto isso, o bot usa o
+último resultado conhecido, de até 24 horas, e avisa a idade dos dados. Sem reset válido, utiliza-se uma pausa conservadora de
 60 segundos. Respostas 429 respeitam `Retry-After` em segundos ou data HTTP,
 informando o tempo ao usuário, sem dormir nem repetir automaticamente a interação.
 
@@ -184,7 +197,7 @@ Logs não apresentam corpos de erro, tokens ou chaves.
 ```text
 src/Rhythmia/
   Api/            Contratos, cliente HTTP, cache e controle de cotas
-  Persistence/    Associação Discord → nome osu! no SQLite
+  Persistence/    Cadastros e dados de mapas no SQLite; imagens em disco
   Profiles/       Cadastro validado e seleção de perfil
   Commands/       Comandos, apresentação e download seguro de avatar
   Cards/          Preparação dos ratings e renderização SkiaSharp

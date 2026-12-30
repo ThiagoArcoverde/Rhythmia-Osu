@@ -1,12 +1,15 @@
+using System.Data.Common;
 using Discord;
 using Discord.Interactions;
 using Rhythmia.Api;
 using Rhythmia.Cards;
+using Rhythmia.Persistence;
 using Rhythmia.Profiles;
 
 namespace Rhythmia.Commands;
 
-public sealed class PlayerInsightCommands(ProfileService profiles, IOsuApi api, AvatarDownloader avatars) : OsuModuleBase
+public sealed class PlayerInsightCommands(ProfileService profiles, IOsuApi api, AvatarDownloader avatars,
+    MapDetailStore mapDetails, UserCooldown cooldown) : OsuModuleBase
 {
     private const string UserDescription = "Usuário do Discord com cadastro no Rhythmia.";
 
@@ -27,10 +30,21 @@ public sealed class PlayerInsightCommands(ProfileService profiles, IOsuApi api, 
          Choice("Speed Stamina", "speed_stamina"), Choice("Finger Control", "finger_control"),
          Choice("Density Reading", "density_reading"), Choice("Slider Control", "slider_control"),
          Choice("Accuracy", "accuracy")]
-        string? training = null) =>
-        RunAsync(async () =>
+        string? training = null)
+    {
+        if (cooldown.Start(Context.User.Id) is { } wait)
+            return RespondAsync($"Aguarde {Math.Ceiling(wait.TotalSeconds):0} s para pedir novas recomendações.",
+                ephemeral: true, allowedMentions: AllowedMentions.None);
+        return RunAsync(async () =>
         {
-            var username = await profiles.SelectAsync(Context.User.Id, user?.Id);
+            string username;
+            try { username = await profiles.SelectAsync(Context.User.Id, user?.Id); }
+            catch (ProfileSelectionException)
+            {
+                // Nothing was spent, and the person may register and try again right away.
+                cooldown.Reset(Context.User.Id);
+                throw;
+            }
             var recommendations = await api.GetRecommendationsAsync(username, focus, maxStars, mods, training);
             var items = RecommendationCardRenderer.Select(recommendations, training);
             if (items.Count == 0)
@@ -40,7 +54,7 @@ public sealed class PlayerInsightCommands(ProfileService profiles, IOsuApi api, 
                 return;
             }
             var avatar = avatars.DownloadAvatarAsync(recommendations.UserId);
-            var details = LoadDetailsAsync(api, username, items);
+            var details = LoadDetailsAsync(api, username, items, mapDetails);
             var covers = new Dictionary<long, byte[]>();
             var downloads = items.Where(item => item.SetId is > 0)
                 .Select(async item => (Id: item.SetId!.Value, Image: await avatars.DownloadBeatmapCoverAsync(item.SetId)));
@@ -52,9 +66,11 @@ public sealed class PlayerInsightCommands(ProfileService profiles, IOsuApi api, 
                 RecommendationText.Criteria(focus, maxStars, mods, training), items, await avatar, covers, await details);
             using var image = new MemoryStream(png, writable: false);
             // Outside an embed Discord shows the card much larger.
-            await FollowupWithFileAsync(image, "recomendacoes.png", components: RecommendationText.Buttons(items),
-                allowedMentions: AllowedMentions.None);
+            await FollowupWithFileAsync(image, "recomendacoes.png",
+                text: DiscordText.StaleNotice(recommendations) is { Length: > 0 } notice ? notice.Trim() : null,
+                components: RecommendationText.Buttons(items), allowedMentions: AllowedMentions.None);
         });
+    }
 
     [SlashCommand("evolucao", "Veja como as habilidades do jogador mudaram com o tempo.", runMode: RunMode.Async)]
     public Task EvolutionAsync([Summary("usuario", UserDescription)] IUser? user = null) =>
@@ -73,7 +89,7 @@ public sealed class PlayerInsightCommands(ProfileService profiles, IOsuApi api, 
             }
             var avatar = await avatars.DownloadAvatarAsync(history.UserId);
             using var image = new MemoryStream(EvolutionCardRenderer.Render(username, chart, avatar), writable: false);
-            await FollowupWithFileAsync(image, "evolucao.png", text: $"Evolução de **{safeName}**.",
+            await FollowupWithFileAsync(image, "evolucao.png", text: $"Evolução de **{safeName}**." + DiscordText.StaleNotice(history),
                 allowedMentions: AllowedMentions.None);
         });
 
@@ -97,20 +113,31 @@ public sealed class PlayerInsightCommands(ProfileService profiles, IOsuApi api, 
                 await firstAvatar, await secondAvatar);
             using var image = new MemoryStream(png, writable: false);
             await FollowupWithFileAsync(image, "comparacao.png",
-                text: $"**{DiscordText.Safe(first, 200)}** × **{DiscordText.Safe(second, 200)}**",
+                text: $"**{DiscordText.Safe(first, 200)}** × **{DiscordText.Safe(second, 200)}**" +
+                    DiscordText.StaleNotice(await firstSkills, await secondSkills),
                 allowedMentions: AllowedMentions.None);
         });
 
     // Length and BPM are extras: a failed or slow lookup must not hold the card back.
     public static async Task<IReadOnlyDictionary<long, MapDetail>> LoadDetailsAsync(IOsuApi api, string username,
-        IReadOnlyList<Recommendation> items, TimeSpan? limit = null)
+        IReadOnlyList<Recommendation> items, MapDetailStore? store = null, TimeSpan? limit = null)
     {
         using var timeout = new CancellationTokenSource(limit ?? TimeSpan.FromSeconds(10));
         var details = await Task.WhenAll(items.Select(async item =>
         {
+            var id = item.BeatmapId!.Value;
             try
             {
-                return await api.GetMapDetailAsync(username, item.BeatmapId!.Value, item.Variant, timeout.Token);
+                if (store is not null && await TryStoreAsync(() => store.GetAsync(id, item.Variant, timeout.Token)) is { } saved)
+                    return saved;
+                var detail = await api.GetMapDetailAsync(username, id, item.Variant, timeout.Token);
+                if (store is not null)
+                    await TryStoreAsync(async () =>
+                    {
+                        await store.SaveAsync(id, item.Variant, detail);
+                        return detail;
+                    });
+                return detail;
             }
             catch (Exception exception) when (exception is ApiException or OperationCanceledException)
             {
@@ -120,6 +147,16 @@ public sealed class PlayerInsightCommands(ProfileService profiles, IOsuApi api, 
         }));
         return items.Zip(details).Where(pair => pair.Second is not null)
             .ToDictionary(pair => pair.First.BeatmapId!.Value, pair => pair.Second!);
+    }
+
+    private static async Task<MapDetail?> TryStoreAsync(Func<Task<MapDetail?>> access)
+    {
+        try { return await access(); }
+        catch (DbException exception)
+        {
+            Console.Error.WriteLine($"Banco de mapas indisponível: {exception.GetType().Name}");
+            return null;
+        }
     }
 
     public static (ulong First, ulong Second) ComparisonPair(ulong callerId, ulong userId, ulong? otherId)

@@ -4,7 +4,7 @@ using System.Text.Json;
 namespace Rhythmia.Configuration;
 
 public sealed record BotSettings(string DiscordToken, string? OsuApiKey, string SqlitePath,
-    TimeSpan CacheTtl, ulong? DiscordGuildId)
+    TimeSpan CacheTtl, ulong? DiscordGuildId, TimeSpan ImageCacheMaxUnused, long ImageCacheMaxBytes)
 {
     public static BotSettings FromEnvironment() => FromValues(Environment.GetEnvironmentVariable);
 
@@ -21,6 +21,8 @@ public sealed record BotSettings(string DiscordToken, string? OsuApiKey, string 
             "SQLITE_PATH" => local.SqlitePath ?? defaults.SqlitePath,
             "CACHE_TTL_SECONDS" => local.CacheTtlSeconds ?? defaults.CacheTtlSeconds,
             "DISCORD_GUILD_ID" => local.DiscordGuildId ?? defaults.DiscordGuildId,
+            "IMAGE_CACHE_DAYS" => local.ImageCacheDays ?? defaults.ImageCacheDays,
+            "IMAGE_CACHE_MAX_MB" => local.ImageCacheMaxMb ?? defaults.ImageCacheMaxMb,
             _ => null
         });
     }
@@ -57,11 +59,9 @@ public sealed record BotSettings(string DiscordToken, string? OsuApiKey, string 
         if (string.IsNullOrWhiteSpace(token))
             throw new InvalidOperationException("Configure DISCORD_TOKEN ou DiscordToken em appsettings.Local.json antes de iniciar o bot.");
 
-        var ttlText = getValue("CACHE_TTL_SECONDS");
-        var ttl = 300;
-        if (!string.IsNullOrWhiteSpace(ttlText) &&
-            (!int.TryParse(ttlText, NumberStyles.None, CultureInfo.InvariantCulture, out ttl) || ttl <= 0))
-            throw new InvalidOperationException("CACHE_TTL_SECONDS deve ser um inteiro positivo.");
+        var ttl = ReadPositive(getValue, "CACHE_TTL_SECONDS", 300);
+        var imageDays = ReadPositive(getValue, "IMAGE_CACHE_DAYS", 60);
+        var imageMegabytes = ReadPositive(getValue, "IMAGE_CACHE_MAX_MB", 2048);
 
         ulong? guild = null;
         var guildText = getValue("DISCORD_GUILD_ID");
@@ -75,7 +75,15 @@ public sealed record BotSettings(string DiscordToken, string? OsuApiKey, string 
         var path = getValue("SQLITE_PATH");
         return new(token, getValue("OSU_API_KEY"),
             string.IsNullOrWhiteSpace(path) ? "data/rhythmia.db" : path,
-            TimeSpan.FromSeconds(ttl), guild);
+            TimeSpan.FromSeconds(ttl), guild, TimeSpan.FromDays(Math.Min(imageDays, 36500)), imageMegabytes * 1024L * 1024L);
+    }
+
+    private static int ReadPositive(Func<string, string?> getValue, string name, int fallback)
+    {
+        var text = getValue(name);
+        if (string.IsNullOrWhiteSpace(text)) return fallback;
+        return int.TryParse(text, NumberStyles.None, CultureInfo.InvariantCulture, out var value) && value > 0
+            ? value : throw new InvalidOperationException($"{name} deve ser um inteiro positivo.");
     }
 
     private sealed class FileSettings
@@ -85,5 +93,7 @@ public sealed record BotSettings(string DiscordToken, string? OsuApiKey, string 
         public string? SqlitePath { get; set; }
         public string? CacheTtlSeconds { get; set; }
         public string? DiscordGuildId { get; set; }
+        public string? ImageCacheDays { get; set; }
+        public string? ImageCacheMaxMb { get; set; }
     }
 }
