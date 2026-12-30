@@ -43,8 +43,4 @@ public abstract class OsuModuleBase : InteractionModuleBase<SocketInteractionCon
             Console.Error.WriteLine($"Falha ao responder: {exception.GetType().Name}");
         }
     }
-
-    protected static EmbedBuilder NewEmbed(string title, string username) =>
-        new EmbedBuilder().WithTitle($"{title} — {DiscordText.Safe(username, 200)}")
-            .WithColor(new Color(255, 102, 170)).WithFooter("Rhythmia • osu!");
 }

@@ -95,7 +95,7 @@ instância do bot por banco. O cache HTTP é apenas em memória e se perde ao re
   é privada. Isso é uma associação informada pelo usuário, **não uma prova de
   propriedade da conta osu!**.
 - `/perfil [usuario]`: apresenta níveis/habilidades, confiança, tetos demonstrados,
-  características e data da análise em embed e cartão PNG.
+  características e data da análise em cartão PNG.
 - `/skills [usuario]`: combina `/skills` e `/overview` em um PNG horizontal,
   escuro com detalhes rosa, cabeçalho destacado e informações no fundo principal.
   Exibe overall em destaque com um selo Top X% ao lado, radar de escala fixa
@@ -110,7 +110,7 @@ instância do bot por banco. O cache HTTP é apenas em memória e se perde ao re
   (`sr_comfort`), Peak Star Rating (`sr_peak`) e faixa de AR, seguidos pelos
   skillsets alinhados em uma única linha horizontal.
 - `/overview [usuario]`: mostra avatar, país, rankings, PP, precisão, quantidade
-  de jogadas e resumo retornado pela API em embed e cartão PNG.
+  de jogadas e resumo retornado pela API em cartão PNG.
 - `/recomendar [usuario] [foco] [estrelas_max] [mods] [treinar]`: cartão PNG com até
   cinco beatmaps sugeridos pela API, com capa, dificuldade, duração, BPM, mod ou velocidade,
   mapper e estimativas de precisão, FC e PP, mais um botão para abrir cada mapa.
@@ -139,8 +139,8 @@ O esquema público e uma resposta real de `/skills` foram consultados para confi
 os campos de ratings e preferências. `ability`, `demonstrated`, `confidence`,
 `traits`, `strongest` e `summary` preservam o JSON recebido sem pressupor sua
 estrutura interna.
-Os embeds e cartões apresentam os fatos disponíveis sem presumir subcampos; textos
-longos podem ser abreviados no cartão, e o embed mantém os detalhes disponíveis.
+Os cartões apresentam os fatos disponíveis sem presumir subcampos; textos longos
+podem ser abreviados.
 Um resumo dos top plays só pode mostrar o que a API realmente fornecer em `summary`.
 
 Endpoints utilizados:

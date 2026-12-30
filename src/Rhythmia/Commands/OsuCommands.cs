@@ -25,21 +25,13 @@ public sealed class OsuCommands(ProfileService profiles, IOsuApi api, SkillCardR
         {
             var username = await profiles.SelectAsync(Context.User.Id, user?.Id);
             var profile = await api.GetProfileAsync(username);
-            var embed = NewEmbed("Perfil", profile.Username ?? username);
-            byte[]? avatar = null;
-            try
-            {
-                var overview = await api.GetOverviewAsync(username);
-                avatar = await avatars.DownloadAsync(overview.AvatarUrl);
-            }
-            catch (ApiException exception)
-            {
-                Console.Error.WriteLine($"Avatar indisponível: {exception.Message}");
-            }
-            var png = cards.RenderProfile(profile with { Username = profile.Username ?? username }, avatar);
+            var avatar = await avatars.DownloadAvatarAsync(profile.UserId);
+            var png = ProfileCardRenderer.Render(profile with { Username = profile.Username ?? username }, avatar);
             using var image = new MemoryStream(png, writable: false);
-            embed.WithImageUrl("attachment://perfil.png");
-            await FollowupWithFileAsync(image, "perfil.png", embed: embed.Build(), allowedMentions: AllowedMentions.None);
+            // Outside an embed Discord shows the card much larger.
+            await FollowupWithFileAsync(image, "perfil.png",
+                text: $"Perfil de **{DiscordText.Safe(profile.Username ?? username, 200)}**.",
+                allowedMentions: AllowedMentions.None);
         });
 
     [SlashCommand("overview", "Veja um resumo do jogador cadastrado.", runMode: RunMode.Async)]
@@ -48,14 +40,15 @@ public sealed class OsuCommands(ProfileService profiles, IOsuApi api, SkillCardR
         {
             var username = await profiles.SelectAsync(Context.User.Id, user?.Id);
             var overview = await api.GetOverviewAsync(username);
-            var embed = NewEmbed("Resumo", overview.Username ?? username);
-            var avatar = await avatars.DownloadAsync(overview.AvatarUrl);
-            var cover = NewestSetId(overview.Summary) is { } setId
-                ? await avatars.DownloadBeatmapCoverAsync(setId) : null;
-            var png = cards.RenderOverview(overview with { Username = overview.Username ?? username }, avatar, cover);
+            var avatar = avatars.DownloadAsync(overview.AvatarUrl);
+            var newest = avatars.DownloadBeatmapBannerAsync(PlaySetId(overview.Summary, "newest"));
+            var oldest = avatars.DownloadBeatmapBannerAsync(PlaySetId(overview.Summary, "oldest"));
+            var png = OverviewCardRenderer.Render(overview with { Username = overview.Username ?? username },
+                await avatar, await newest, await oldest);
             using var image = new MemoryStream(png, writable: false);
-            embed.WithImageUrl("attachment://overview.png");
-            await FollowupWithFileAsync(image, "overview.png", embed: embed.Build(), allowedMentions: AllowedMentions.None);
+            await FollowupWithFileAsync(image, "overview.png",
+                text: $"Resumo de **{DiscordText.Safe(overview.Username ?? username, 200)}**.",
+                allowedMentions: AllowedMentions.None);
         });
 
     [SlashCommand("skills", "Veja o cartão de habilidades do jogador cadastrado.", runMode: RunMode.Async)]
@@ -67,7 +60,7 @@ public sealed class OsuCommands(ProfileService profiles, IOsuApi api, SkillCardR
             var avatarTask = avatars.DownloadAsync(overview.AvatarUrl);
             var setIds = recentPlays?.Where(play => play.SetId is > 0)
                 .Select(play => play.SetId!.Value).Distinct().ToArray() ?? [];
-            var coverTasks = setIds.Select(id => avatars.DownloadBeatmapCoverAsync(id)).ToArray();
+            var coverTasks = setIds.Select(id => avatars.DownloadBeatmapBannerAsync(id)).ToArray();
             await Task.WhenAll(coverTasks);
             var covers = setIds.Zip(coverTasks, (id, task) => (id, task.Result))
                 .Where(item => item.Result is not null)
@@ -105,8 +98,8 @@ public sealed class OsuCommands(ProfileService profiles, IOsuApi api, SkillCardR
         }
     }
 
-    private static long? NewestSetId(JsonElement summary) =>
-        summary.ValueKind == JsonValueKind.Object && summary.TryGetProperty("newest", out var newest) &&
-        newest.ValueKind == JsonValueKind.Object && newest.TryGetProperty("set_id", out var id) &&
+    private static long? PlaySetId(JsonElement summary, string play) =>
+        summary.ValueKind == JsonValueKind.Object && summary.TryGetProperty(play, out var details) &&
+        details.ValueKind == JsonValueKind.Object && details.TryGetProperty("set_id", out var id) &&
         id.ValueKind == JsonValueKind.Number && id.TryGetInt64(out var value) && value > 0 ? value : null;
 }

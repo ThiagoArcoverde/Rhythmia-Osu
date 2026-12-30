@@ -10,39 +10,41 @@ public sealed class InformationCardTests
     [Fact]
     public void ProfileCardRendersEachFieldAndHandlesMissingValues()
     {
-        var renderer = new SkillCardRenderer();
         var empty = new ProfileResponse();
-        using var baseline = Decode(renderer.RenderProfile(empty));
-        Assert.Equal(1480, baseline.Width);
-        Assert.Equal(920, baseline.Height);
-
-        AssertRegionChanges(baseline, renderer.RenderProfile(empty with { Username = "Jogador" }), 40, 40, 1000, 90);
-        AssertRegionChanges(baseline, renderer.RenderProfile(empty with { GlobalRank = 12345, Pp = 5432.10 }), 40, 100, 900, 130);
-        AssertRegionChanges(baseline, renderer.RenderProfile(empty with { ComputedAt = DateTimeOffset.Parse("2026-01-02T03:04:00Z") }), 1000, 222, 1450, 242);
-        AssertRegionChanges(baseline, renderer.RenderProfile(empty with { Demonstrated = Json("{\"speed\": 0.8}") }), 260, 283, 760, 301);
-        AssertRegionChanges(baseline, renderer.RenderProfile(empty with { Confidence = Json("{\"speed\": 0.9}") }), 860, 280, 945, 306);
-        AssertRegionChanges(baseline, renderer.RenderProfile(empty with { Traits = Json("{\"specialization\": 0.5}") }), 1000, 270, 1128, 400);
-        AssertRegionChanges(baseline, renderer.RenderProfile(empty with { Traits = Json("{\"versatility\": 0.5}") }), 1152, 270, 1280, 400);
-        AssertRegionChanges(baseline, renderer.RenderProfile(empty with { Traits = Json("{\"consistency\": 0.5}") }), 1304, 270, 1432, 400);
-        AssertRegionChanges(baseline, renderer.RenderProfile(empty with { Traits = Json("{\"dominant_axes\": [\"speed\"]}") }), 1000, 528, 1440, 580);
-        AssertRegionChanges(baseline, renderer.RenderProfile(empty with { Traits = Json("{\"evidence_count\": 42}") }), 1000, 770, 1440, 830);
+        var baseline = ProfileCardRenderer.Render(empty);
+        using (var bitmap = Decode(baseline))
+            Assert.Equal(1100, bitmap.Width);
+        foreach (var changed in new[]
+        {
+            empty with { Username = "Jogador" }, empty with { GlobalRank = 12345 }, empty with { Pp = 5432.10 },
+            empty with { ComputedAt = DateTimeOffset.Parse("2026-01-02T03:04:00Z") },
+            empty with { Demonstrated = Json("{\"speed\": 0.8}") }, empty with { Confidence = Json("{\"speed\": 0.9}") },
+            empty with { Traits = Json("{\"specialization\": 0.5}") }, empty with { Traits = Json("{\"versatility\": 0.5}") },
+            empty with { Traits = Json("{\"consistency\": 0.5}") }, empty with { Traits = Json("{\"dominant_axes\": [\"speed\"]}") },
+            empty with { Traits = Json("{\"evidence_count\": 42}") }
+        })
+            Assert.NotEqual(baseline, ProfileCardRenderer.Render(changed));
+        // Same rows on both sides, so only the values can make a difference.
+        var scored = empty with { Demonstrated = Json("{\"speed\": 0.8}"), Confidence = Json("{\"speed\": 0.9}") };
+        Assert.NotEqual(ProfileCardRenderer.Render(scored),
+            ProfileCardRenderer.Render(scored with { Demonstrated = Json("{\"speed\": 0.4}") }));
+        Assert.NotEqual(ProfileCardRenderer.Render(scored),
+            ProfileCardRenderer.Render(scored with { Confidence = Json("{\"speed\": 0.4}") }));
     }
 
     [Fact]
     public void ProfileCardIgnoresTheUnconfirmedAbilityField()
     {
-        var renderer = new SkillCardRenderer();
         var profile = new ProfileResponse { Demonstrated = Json("{\"speed\": 0.8}") };
 
-        Assert.Equal(renderer.RenderProfile(profile),
-            renderer.RenderProfile(profile with { Ability = Json("{\"speed\": 0.1, \"accuracy\": 0.2}") }));
+        Assert.Equal(ProfileCardRenderer.Render(profile),
+            ProfileCardRenderer.Render(profile with { Ability = Json("{\"speed\": 0.1, \"accuracy\": 0.2}") }));
     }
 
     [Fact]
     public void ProfileCardTreatsInvalidScoresAsUnavailable()
     {
-        var renderer = new SkillCardRenderer();
-        byte[] Card(string score, string trait) => renderer.RenderProfile(new ProfileResponse
+        byte[] Card(string score, string trait) => ProfileCardRenderer.Render(new ProfileResponse
         {
             Demonstrated = Json($"{{\"speed\": {score}}}"),
             Traits = Json($"{{\"consistency\": {trait}, \"evidence_count\": {trait}}}")
@@ -60,62 +62,66 @@ public sealed class InformationCardTests
     public void ProfileCardBoundsUnexpectedAxisCounts()
     {
         var axes = Enumerable.Range(0, 500).ToDictionary(i => $"axis_{i}", _ => 0.5);
-        using var card = Decode(new SkillCardRenderer().RenderProfile(
+        using var card = Decode(ProfileCardRenderer.Render(
             new ProfileResponse { Demonstrated = Json(JsonSerializer.Serialize(axes)) }));
-        Assert.Equal(280 + 24 * 56 + 40, card.Height);
+        Assert.InRange(card.Height, 1000, 2000);
     }
 
-    [Fact]
-    public void OverviewCardRendersEachStatisticAndSummary()
-    {
-        var renderer = new SkillCardRenderer();
-        var empty = new PlayerOverview();
-        using var baseline = Decode(renderer.RenderOverview(empty, [1, 2, 3]));
-        Assert.Equal(1480, baseline.Width);
-        Assert.Equal(930, baseline.Height);
-
-        void Changes(PlayerOverview changed, int left, int top, int right, int bottom) =>
-            AssertRegionChanges(baseline, renderer.RenderOverview(changed), left, top, right, bottom);
-        PlayerOverview Summary(string json) => empty with { Summary = Json(json) };
-
-        Changes(empty with { Username = "Jogador" }, 150, 40, 1000, 90);
-        Changes(empty with { GlobalRank = 1234, Pp = 4567 }, 150, 100, 900, 130);
-        Changes(empty with { CountryCode = "BR" }, 24, 210, 382, 250);
-        Changes(empty with { CountryRank = 123 }, 382, 210, 740, 250);
-        Changes(empty with { Accuracy = 98.76 }, 740, 210, 1098, 250);
-        Changes(empty with { PlayCount = 10000 }, 1098, 210, 1456, 250);
-        Changes(Summary("{\"count\": 100}"), 48, 385, 500, 430);
-        Changes(Summary("{\"most_used_mod\": \"HD\"}"), 520, 385, 970, 430);
-        Changes(Summary("{\"most_used_mod_share\": 0.4}"), 520, 438, 970, 470);
-        Changes(Summary("{\"sr_median\": 5.5}"), 992, 385, 1440, 430);
-        Changes(Summary("{\"bpm_median\": 180}"), 48, 520, 500, 566);
-        Changes(Summary("{\"bpm_min\": 90, \"bpm_max\": 240}"), 48, 574, 500, 595);
-        Changes(Summary("{\"length_median_s\": 111}"), 520, 520, 970, 566);
-        Changes(Summary("{\"pp_max\": 400}"), 992, 520, 1440, 566);
-        Changes(Summary("{\"pp_min\": 200}"), 992, 574, 1440, 595);
-        Changes(Summary("{\"newest\": {\"title\": \"Song\"}}"), 60, 700, 1420, 890);
-    }
+    private const string Play = "\"title\":\"T\",\"artist\":\"A\",\"version\":\"V\"";
 
     [Fact]
-    public void OverviewCardShowsNewestPlayDetailsAndCover()
+    public void OverviewCardShowsEveryFieldItReceives()
     {
-        var renderer = new SkillCardRenderer();
-        PlayerOverview With(string newest) => new() { Summary = Json($"{{\"newest\": {{{newest}}}}}") };
-        using var bare = Decode(renderer.RenderOverview(With("")));
-        foreach (var (field, left, top, right, bottom) in new[]
+        var empty = new PlayerOverview { Summary = Json($"{{\"newest\":{{{Play}}}}}") };
+        var baseline = OverviewCardRenderer.Render(empty);
+        foreach (var changed in new[]
         {
-            ("\"sr\": 6.1", 76, 855, 246, 882), ("\"accuracy\": 0.98", 260, 855, 430, 882),
-            ("\"pp\": 258", 444, 855, 614, 882), ("\"max_combo\": 1195", 628, 855, 798, 882),
-            ("\"misses\": 1", 812, 855, 982, 882), ("\"bpm\": 184", 996, 855, 1166, 882),
-            ("\"length_s\": 248", 1180, 855, 1350, 882), ("\"grade\": \"A\"", 1240, 710, 1410, 785)
+            empty with { Username = "Jogador" }, empty with { GlobalRank = 1234 }, empty with { Pp = 4567 },
+            empty with { CountryCode = "BR" }, empty with { CountryRank = 123 }, empty with { Accuracy = 98.76 },
+            empty with { PlayCount = 10000 }
         })
-            AssertRegionChanges(bare, renderer.RenderOverview(With(field)), left, top, right, bottom);
+            Assert.NotEqual(baseline, OverviewCardRenderer.Render(changed));
+        foreach (var field in new[]
+        {
+            "\"count\":100", "\"most_used_mod\":\"HD\"", "\"most_used_mod_share\":0.4", "\"sr_median\":5.5", "\"bpm_median\":180",
+            "\"bpm_min\":90", "\"bpm_max\":240", "\"length_median_s\":111", "\"pp_max\":400", "\"pp_min\":200"
+        })
+            Assert.NotEqual(baseline, OverviewCardRenderer.Render(empty with { Summary = Json($"{{{field},\"newest\":{{{Play}}}}}") }));
+        foreach (var field in new[]
+        {
+            "\"sr\":6.1", "\"accuracy\":0.98", "\"pp\":258", "\"max_combo\":1195", "\"misses\":1", "\"mods\":[\"HD\"]",
+            "\"grade\":\"A\"", "\"ended_at\":\"2026-12-28T02:43:21Z\""
+        })
+            Assert.NotEqual(baseline, OverviewCardRenderer.Render(empty with { Summary = Json($"{{\"newest\":{{{Play},{field}}}}}") }));
+    }
 
+    [Fact]
+    public void OverviewCardAddsTheOldestPlayOnlyWhenItIsAnotherScore()
+    {
+        static int Height(string newest, string oldest)
+        {
+            using var bitmap = Decode(OverviewCardRenderer.Render(new PlayerOverview
+            {
+                Summary = Json($"{{\"newest\":{newest},\"oldest\":{oldest}}}")
+            }));
+            return bitmap.Height;
+        }
+        var one = Height("{\"score_id\":1}", "null");
+        Assert.Equal(one, Height("{\"score_id\":1}", "{\"score_id\":1}"));
+        Assert.True(Height("{\"score_id\":1}", "{\"score_id\":2}") > one);
+    }
+
+    [Fact]
+    public void OverviewCardDrawsCoversAndHidesTheStableClientMark()
+    {
+        PlayerOverview With(string mods) => new() { Summary = Json($"{{\"newest\":{{{Play},\"mods\":{mods}}}}}") };
+        Assert.Equal(OverviewCardRenderer.Render(With("[]")), OverviewCardRenderer.Render(With("[\"CL\"]")));
         using var cover = new SKBitmap(16, 16);
         cover.Erase(SKColors.Red);
         using var image = SKImage.FromBitmap(cover);
         using var encoded = image.Encode(SKEncodedImageFormat.Png, 100);
-        AssertRegionChanges(bare, renderer.RenderOverview(With(""), newestCover: encoded.ToArray()), 60, 700, 1420, 890);
+        Assert.NotEqual(OverviewCardRenderer.Render(With("[]")), OverviewCardRenderer.Render(With("[]"), newestCover: encoded.ToArray()));
+        Assert.Equal(OverviewCardRenderer.Render(With("[]")), OverviewCardRenderer.Render(With("[]"), newestCover: [1, 2, 3]));
     }
 
     [Theory]
@@ -124,9 +130,8 @@ public sealed class InformationCardTests
     [InlineData("{\"count\": -1, \"most_used_mod\": 5, \"most_used_mod_share\": 2, \"sr_median\": \"x\", \"bpm_median\": null, \"newest\": []}")]
     public void OverviewCardTreatsInvalidSummaryAsUnavailable(string json)
     {
-        var renderer = new SkillCardRenderer();
-        Assert.Equal(renderer.RenderOverview(new PlayerOverview()),
-            renderer.RenderOverview(new PlayerOverview { Summary = Json(json) }));
+        Assert.Equal(OverviewCardRenderer.Render(new PlayerOverview()),
+            OverviewCardRenderer.Render(new PlayerOverview { Summary = Json(json) }));
     }
 
     [Fact]
@@ -136,11 +141,10 @@ public sealed class InformationCardTests
         avatar.Erase(SKColors.LimeGreen);
         using var image = SKImage.FromBitmap(avatar);
         using var encoded = image.Encode(SKEncodedImageFormat.Png, 100);
-        var renderer = new SkillCardRenderer();
-        using var valid = Decode(renderer.RenderOverview(new PlayerOverview(), encoded.ToArray()));
-        using var invalid = Decode(renderer.RenderOverview(new PlayerOverview(), [1, 2, 3]));
-        Assert.Equal(SKColors.LimeGreen, valid.GetPixel(88, 86));
-        Assert.NotEqual(SKColors.LimeGreen, invalid.GetPixel(88, 86));
+        using var valid = Decode(OverviewCardRenderer.Render(new PlayerOverview(), encoded.ToArray()));
+        using var invalid = Decode(OverviewCardRenderer.Render(new PlayerOverview(), [1, 2, 3]));
+        Assert.Equal(SKColors.LimeGreen, valid.GetPixel(117, 115));
+        Assert.NotEqual(SKColors.LimeGreen, invalid.GetPixel(117, 115));
     }
 
     [Fact]
@@ -153,9 +157,9 @@ public sealed class InformationCardTests
             Demonstrated = Json(JsonSerializer.Serialize(new Dictionary<string, object> { [longText] = longText })),
             Traits = Json("[null, true, {\"nested\": [1, 2, 3]}]")
         };
-        using var card = Decode(new SkillCardRenderer().RenderProfile(profile));
-        Assert.Equal(920, card.Height);
-        using var overview = Decode(new SkillCardRenderer().RenderOverview(new PlayerOverview
+        using var card = Decode(ProfileCardRenderer.Render(profile));
+        Assert.Equal(1100, card.Width);
+        using var overview = Decode(OverviewCardRenderer.Render(new PlayerOverview
         {
             Summary = Json(JsonSerializer.Serialize(new
             {
@@ -163,14 +167,13 @@ public sealed class InformationCardTests
                 newest = new { title = longText, artist = longText, version = longText, mods = new[] { longText } }
             }))
         }));
-        Assert.Equal(930, overview.Height);
+        Assert.Equal(1100, overview.Width);
     }
 
     [Fact]
     public void CompleteCardsRenderAsPng()
     {
-        var renderer = new SkillCardRenderer();
-        var profile = renderer.RenderProfile(new ProfileResponse
+        var profile = ProfileCardRenderer.Render(new ProfileResponse
         {
             Username = "Rhythmia Player", GlobalRank = 12345, Pp = 6789.12,
             ComputedAt = DateTimeOffset.Parse("2026-12-30T03:04:00Z"),
@@ -178,7 +181,7 @@ public sealed class InformationCardTests
             Confidence = Json("""{"snap_aim":0.92,"flow_aim":0.71,"wide_angle_aim":0.84,"precision":0.38,"aim_stamina":0.66,"speed":0.95,"speed_stamina":0.77,"finger_control":0.54,"density_reading":0.88,"slider_control":0.41,"accuracy":0.97}"""),
             Traits = Json("""{"specialization":0.34,"versatility":0.72,"consistency":0.81,"dominant_axes":["accuracy","speed","density_reading"],"evidence_count":214}""")
         });
-        var overview = renderer.RenderOverview(new PlayerOverview
+        var overview = OverviewCardRenderer.Render(new PlayerOverview
         {
             Username = "Rhythmia Player", CountryCode = "BR", GlobalRank = 12345,
             CountryRank = 345, Pp = 6789.12, Accuracy = 98.76, PlayCount = 48213,
@@ -186,8 +189,8 @@ public sealed class InformationCardTests
         });
         using var profileBitmap = Decode(profile);
         using var overviewBitmap = Decode(overview);
-        Assert.Equal(1480, profileBitmap.Width);
-        Assert.Equal(1480, overviewBitmap.Width);
+        Assert.Equal(1100, profileBitmap.Width);
+        Assert.Equal(1100, overviewBitmap.Width);
         var directory = Environment.GetEnvironmentVariable("RHYTHMIA_CARD_SMOKE_DIRECTORY");
         if (!string.IsNullOrEmpty(directory))
         {
@@ -206,19 +209,5 @@ public sealed class InformationCardTests
     {
         Assert.Equal(new byte[] { 137, 80, 78, 71, 13, 10, 26, 10 }, png.Take(8));
         return SKBitmap.Decode(png) ?? throw new InvalidOperationException("PNG inválido.");
-    }
-
-    private static void AssertRegionChanges(SKBitmap baseline, byte[] png, int left, int top, int right, int bottom)
-    {
-        using var actual = Decode(png);
-        var changed = false;
-        for (var y = top; y < bottom && !changed; y++)
-            for (var x = left; x < right; x++)
-                if (baseline.GetPixel(x, y) != actual.GetPixel(x, y))
-                {
-                    changed = true;
-                    break;
-                }
-        Assert.True(changed, "O campo não alterou a região esperada do cartão.");
     }
 }

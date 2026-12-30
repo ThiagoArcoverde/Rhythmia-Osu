@@ -116,12 +116,12 @@ public sealed class InsightCommandTests
             Assert.False(RecommendationCardRenderer.AwardsPp(new Recommendation { Status = status })));
         Assert.Equal(("1,15x", "DT", "—"), (RecommendationCardRenderer.ModLabel("@1.15"),
             RecommendationCardRenderer.ModLabel("DT"), RecommendationCardRenderer.ModLabel(null)));
-        AssertPng(RecommendationCardRenderer.Render("p", "c", [new Recommendation { BeatmapId = 1 }]), 1100);
+        AssertPng(RecommendationCardRenderer.Render("p", "c", [new Recommendation { BeatmapId = 1 }]));
         AssertPng(RecommendationCardRenderer.Render("p", "c", [new Recommendation
         {
             BeatmapId = 1, SetId = 7, Status = 4, Song = new string('x', 500), Reasons = [new() { Type = "stretch", Axis = "unknown" }],
             Predicted = new() { EstAcc = 2, FcProb = double.NaN, ExpectedPp = double.PositiveInfinity }
-        }], [1, 2], new Dictionary<long, byte[]> { [7] = [1, 2, 3] }), 1100);
+        }], [1, 2], new Dictionary<long, byte[]> { [7] = [1, 2, 3] }));
     }
 
     [Fact]
@@ -213,7 +213,9 @@ public sealed class InsightCommandTests
         using var bitmap = SKBitmap.Decode(ComparisonCardRenderer.Render("a", skills, "b", skills,
             Solid(SKColors.Lime), Solid(SKColors.Yellow)));
         Assert.Equal(SKColors.Lime, bitmap.GetPixel(114, 114));
-        Assert.Equal(SKColors.Yellow, bitmap.GetPixel(1480 - 114, 114));
+        Assert.Equal(SKColors.Yellow, bitmap.GetPixel(1100 - 114, 114));
+        Assert.Equal(SKColor.Parse("#f3e7d3"), bitmap.GetPixel(50, 114));
+        Assert.Equal(SKColor.Parse("#f3e7d3"), bitmap.GetPixel(1100 - 51, 114));
         AssertPng(ComparisonCardRenderer.Render("a", skills, "b", skills, [1, 2, 3], null));
     }
 
@@ -281,10 +283,10 @@ public sealed class InsightCommandTests
         Ratings = ratings.Select(r => new SkillRating { Axis = r.Axis, Family = "aim", Value = r.Value }).ToList()
     };
 
-    private static void AssertPng(byte[] png, int width = 1480)
+    private static void AssertPng(byte[] png)
     {
         using var bitmap = SKBitmap.Decode(png);
         Assert.NotNull(bitmap);
-        Assert.Equal(width, bitmap.Width);
+        Assert.Equal(1100, bitmap.Width);
     }
 }

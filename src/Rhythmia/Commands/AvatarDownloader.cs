@@ -30,10 +30,15 @@ public sealed class AvatarDownloader : IDisposable
     public Task<byte[]?> DownloadAvatarAsync(long? userId) =>
         userId is > 0 ? DownloadAsync($"https://a.ppy.sh/{userId.Value}") : Task.FromResult<byte[]?>(null);
 
-    public async Task<byte[]?> DownloadBeatmapCoverAsync(long? setId)
+    public Task<byte[]?> DownloadBeatmapCoverAsync(long? setId) => DownloadCoverAsync(setId, "list@2x");
+
+    /// <summary>The wide version, for covers that span a whole card.</summary>
+    public Task<byte[]?> DownloadBeatmapBannerAsync(long? setId) => DownloadCoverAsync(setId, "cover@2x");
+
+    private async Task<byte[]?> DownloadCoverAsync(long? setId, string variant)
     {
         if (setId is null or <= 0) return null;
-        var image = await DownloadImageAsync($"https://assets.ppy.sh/beatmaps/{setId.Value}/covers/list@2x.jpg");
+        var image = await DownloadImageAsync($"https://assets.ppy.sh/beatmaps/{setId.Value}/covers/{variant}.jpg");
         if (image is null)
             Console.Error.WriteLine($"Capa do beatmapset {setId.Value} indisponível.");
         return image;

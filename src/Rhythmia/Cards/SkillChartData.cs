@@ -107,7 +107,7 @@ public sealed class SkillChartData
         string.IsNullOrWhiteSpace(family) ? "Não informada" : family.Trim();
 
     /// <summary>Skillset colour of a known skill, for cards that do not carry the ratings.</summary>
-    public static SKColor AxisColor(string axis) => SKColor.Parse(KnownColors[axis switch
+    public static SKColor AxisColor(string axis) => SKColor.Parse(KnownColors[axis.Replace(' ', '_').ToLowerInvariant() switch
     {
         "speed" or "speed_stamina" or "finger_control" => "tapping",
         "density_reading" => "reading",

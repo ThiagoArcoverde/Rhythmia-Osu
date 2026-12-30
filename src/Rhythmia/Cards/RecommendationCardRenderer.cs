@@ -7,7 +7,7 @@ namespace Rhythmia.Cards;
 public static class RecommendationCardRenderer
 {
     public const int Maximum = 5;
-    private const int Width = 1100;
+    private const int Width = CardPainter.Width;
     private const int RowTop = 190;
     private const int RowHeight = 168;
     private const int RowGap = 14;
@@ -35,12 +35,8 @@ public static class RecommendationCardRenderer
     {
         ArgumentOutOfRangeException.ThrowIfZero(items.Count);
         ArgumentOutOfRangeException.ThrowIfGreaterThan(items.Count, Maximum);
-        using var card = new CardPainter(Width, RowTop + items.Count * (RowHeight + RowGap) + 44);
-        card.Header(new SKRect(24, 24, Width - 24, 164), 780);
-        card.Avatar(avatar, new SKRect(44, 42, 148, 146), CardPainter.Pink);
-        card.Text(username, 176, 90, 42, CardPainter.Ink, 540, bold: true);
-        card.Text(criteria, 176, 130, 21, CardPainter.Muted, 660);
-        card.Text("RHYTHMIA", Width - 48, 90, 36, CardPainter.Pink, 260, SKTextAlign.Right, bold: true);
+        using var card = new CardPainter(RowTop + items.Count * (RowHeight + RowGap) + 44);
+        card.Hero(username, criteria, avatar);
 
         for (var i = 0; i < items.Count; i++)
         {
