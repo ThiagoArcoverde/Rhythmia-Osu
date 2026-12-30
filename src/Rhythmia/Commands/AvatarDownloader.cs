@@ -1,4 +1,6 @@
+using System.Globalization;
 using System.Net;
+using Rhythmia.Persistence;
 
 namespace Rhythmia.Commands;
 
@@ -6,9 +8,11 @@ public sealed class AvatarDownloader : IDisposable
 {
     private const int MaxBytes = 1024 * 1024;
     private readonly HttpClient http;
+    private readonly ImageCache? cache;
 
-    public AvatarDownloader(HttpMessageHandler? handler = null)
+    public AvatarDownloader(HttpMessageHandler? handler = null, ImageCache? cache = null)
     {
+        this.cache = cache;
         http = new HttpClient(handler ?? new HttpClientHandler
         {
             AllowAutoRedirect = false,
@@ -24,22 +28,37 @@ public sealed class AvatarDownloader : IDisposable
         string.Equals(uri.IdnHost, "a.ppy.sh", StringComparison.OrdinalIgnoreCase) &&
         uri.Port == 443 && string.IsNullOrEmpty(uri.UserInfo);
 
-    public Task<byte[]?> DownloadAsync(string? url) =>
-        IsAllowed(url) ? DownloadImageAsync(url!) : Task.FromResult<byte[]?>(null);
+    public async Task<byte[]?> DownloadAsync(string? url)
+    {
+        if (!IsAllowed(url)) return null;
+        // Only plain https://a.ppy.sh/{user id} addresses identify a player.
+        if (cache is null || !long.TryParse(new Uri(url!).AbsolutePath.Trim('/'), NumberStyles.None,
+            CultureInfo.InvariantCulture, out var userId))
+            return await DownloadImageAsync(url!);
+        var (saved, fresh) = cache.ReadAvatar(userId);
+        if (fresh) return saved;
+        var image = await DownloadImageAsync(url!);
+        if (image is null) return saved;
+        cache.SaveAvatar(userId, image);
+        return image;
+    }
 
     public Task<byte[]?> DownloadAvatarAsync(long? userId) =>
         userId is > 0 ? DownloadAsync($"https://a.ppy.sh/{userId.Value}") : Task.FromResult<byte[]?>(null);
 
-    public Task<byte[]?> DownloadBeatmapCoverAsync(long? setId) => DownloadCoverAsync(setId, "list@2x");
+    public Task<byte[]?> DownloadBeatmapCoverAsync(long? setId) => DownloadCoverAsync(setId, "list");
 
     /// <summary>The wide version, for covers that span a whole card.</summary>
-    public Task<byte[]?> DownloadBeatmapBannerAsync(long? setId) => DownloadCoverAsync(setId, "cover@2x");
+    public Task<byte[]?> DownloadBeatmapBannerAsync(long? setId) => DownloadCoverAsync(setId, "cover");
 
     private async Task<byte[]?> DownloadCoverAsync(long? setId, string variant)
     {
         if (setId is null or <= 0) return null;
-        var image = await DownloadImageAsync($"https://assets.ppy.sh/beatmaps/{setId.Value}/covers/{variant}.jpg");
-        if (image is null)
+        if (cache?.ReadCover(setId.Value, variant) is { } saved) return saved;
+        var image = await DownloadImageAsync($"https://assets.ppy.sh/beatmaps/{setId.Value}/covers/{variant}@2x.jpg");
+        if (image is not null)
+            cache?.SaveCover(setId.Value, variant, image);
+        else
             Console.Error.WriteLine($"Capa do beatmapset {setId.Value} indisponível.");
         return image;
     }

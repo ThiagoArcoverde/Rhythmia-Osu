@@ -176,7 +176,8 @@ public sealed class InsightCommandTests
         using var api = new OsuApiClient(http);
         using var avatars = new AvatarDownloader();
         var store = new ProfileStore(Path.Combine(AppContext.BaseDirectory, "insight-metadata.db"));
-        var services = new BotServices(new ProfileService(store, api), api, avatars);
+        var services = new BotServices(new ProfileService(store, api), api, avatars,
+            new MapDetailStore(Path.Combine(AppContext.BaseDirectory, "insight-metadata.db")), new UserCooldown(TimeSpan.FromSeconds(30)));
         var module = await interactions.AddModuleAsync<PlayerInsightCommands>(services);
         Assert.Equal(new[] { "comparar", "evolucao", "recomendar" },
             module.SlashCommands.Select(command => command.Name).Order().ToArray());
@@ -238,7 +239,7 @@ public sealed class InsightCommandTests
 
         using var stalled = new HttpClient(new StalledHandler());
         using var slowApi = new OsuApiClient(stalled);
-        Assert.Empty(await PlayerInsightCommands.LoadDetailsAsync(slowApi, "player", items, TimeSpan.FromMilliseconds(50)));
+        Assert.Empty(await PlayerInsightCommands.LoadDetailsAsync(slowApi, "player", items, limit: TimeSpan.FromMilliseconds(50)));
     }
 
     [Theory]

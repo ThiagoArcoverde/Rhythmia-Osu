@@ -14,6 +14,7 @@ namespace Rhythmia;
 
 public static class Program
 {
+    private static readonly TimeSpan RecommendationInterval = TimeSpan.FromSeconds(30);
     private static readonly ConditionalWeakTable<IDiscordInteraction, ErrorState> ErrorResponses = new();
 
     public static async Task<int> Main()
@@ -33,7 +34,10 @@ public static class Program
         {
             using var http = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false })
                 { Timeout = OsuApiClient.RequestTimeout + TimeSpan.FromSeconds(10) };
-            using var avatars = new AvatarDownloader();
+            // Next to the database, so that a single volume keeps everything.
+            var images = new ImageCache(Path.GetDirectoryName(Path.GetFullPath(settings.SqlitePath))!,
+                settings.ImageCacheMaxUnused, settings.ImageCacheMaxBytes);
+            using var avatars = new AvatarDownloader(cache: images);
             using var client = new DiscordSocketClient(new DiscordSocketConfig
             {
                 GatewayIntents = GatewayIntents.Guilds,
@@ -47,15 +51,19 @@ public static class Program
             });
             var store = new ProfileStore(settings.SqlitePath);
             await store.InitializeAsync();
+            var mapDetails = new MapDetailStore(settings.SqlitePath);
+            await mapDetails.InitializeAsync();
             using var apiClient = new OsuApiClient(http, settings.OsuApiKey, settings.CacheTtl);
             IOsuApi api = apiClient;
             var services = new BotServices(client, interactions, api, store,
-                new ProfileService(store, api), new SkillCardRenderer(), avatars);
+                new ProfileService(store, api), new SkillCardRenderer(), avatars,
+                mapDetails, new UserCooldown(RecommendationInterval));
             client.Log += SafeLogAsync;
             interactions.Log += SafeLogAsync;
             await interactions.AddModulesAsync(Assembly.GetExecutingAssembly(), services);
             var registrationStarted = 0;
             var limitsTask = Task.CompletedTask;
+            var cleanTask = Task.Run(() => CleanImagesAsync(images, cancellation.Token));
             client.Ready += async () =>
             {
                 if (Interlocked.Exchange(ref registrationStarted, 1) != 0) return;
@@ -106,6 +114,7 @@ public static class Program
             {
                 cancellation.Cancel();
                 await limitsTask;
+                await cleanTask;
                 await client.StopAsync();
                 await client.LogoutAsync();
             }
@@ -142,6 +151,27 @@ public static class Program
         {
             Console.Error.WriteLine($"Falha ao responder à interação: {exception.GetType().Name}");
         }
+    }
+
+    private static async Task CleanImagesAsync(ImageCache images, CancellationToken cancellationToken)
+    {
+        using var timer = new PeriodicTimer(TimeSpan.FromDays(1));
+        try
+        {
+            do
+            {
+                try
+                {
+                    if (images.Clean() is > 0 and var removed)
+                        Console.WriteLine($"Imagens antigas removidas do disco: {removed}.");
+                }
+                catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+                {
+                    Console.Error.WriteLine($"Limpeza de imagens falhou: {exception.GetType().Name}");
+                }
+            } while (await timer.WaitForNextTickAsync(cancellationToken));
+        }
+        catch (OperationCanceledException) { }
     }
 
     private static async Task ProbeLimitsAsync(IOsuApi api, CancellationToken cancellationToken)

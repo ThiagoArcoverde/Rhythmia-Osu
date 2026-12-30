@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text;
 using System.Text.Json;
+using Rhythmia.Api;
 
 namespace Rhythmia.Commands;
 
@@ -94,6 +95,15 @@ public static class DiscordText
             case JsonValueKind.False: output.Append("Não"); break;
             default: output.Append("Não informado"); break;
         }
+    }
+
+    /// <summary>Tells the reader that the quota ran out and how old the data is; empty when everything is current.</summary>
+    public static string StaleNotice(params ApiResult?[] results)
+    {
+        if (results.Max(result => result?.StaleFor) is not { } age) return "";
+        var minutes = Math.Max(1, (int)age.TotalMinutes);
+        var (count, unit) = minutes < 60 ? (minutes, "minuto") : (minutes / 60, "hora");
+        return $"\n⚠️ Limite da API atingido: dados de {count} {unit}{(count == 1 ? "" : "s")} atrás.";
     }
 
     private static string Short(string value) => value.Length > 100 ? value[..99] + "…" : value;

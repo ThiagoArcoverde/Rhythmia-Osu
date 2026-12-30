@@ -3,7 +3,14 @@ using System.Text.Json.Serialization;
 
 namespace Rhythmia.Api;
 
-public sealed record ProfileResponse
+public abstract record ApiResult
+{
+    /// <summary>Age of the data when the quota ran out and an expired answer was used; null when it is current.</summary>
+    [JsonIgnore]
+    public TimeSpan? StaleFor { get; init; }
+}
+
+public sealed record ProfileResponse : ApiResult
 {
     public long? UserId { get; init; }
     public string? Username { get; init; }
@@ -16,7 +23,7 @@ public sealed record ProfileResponse
     public DateTimeOffset? ComputedAt { get; init; }
 }
 
-public sealed record SkillSummary
+public sealed record SkillSummary : ApiResult
 {
     public long? UserId { get; init; }
     public double? Overall { get; init; }
@@ -46,7 +53,7 @@ public sealed record SkillPreferences
     public double? LengthS { get; init; }
 }
 
-public sealed record PlayerOverview
+public sealed record PlayerOverview : ApiResult
 {
     public string? Username { get; init; }
     public string? AvatarUrl { get; init; }
@@ -59,7 +66,7 @@ public sealed record PlayerOverview
     public JsonElement Summary { get; init; }
 }
 
-public sealed record RecentPlayList
+public sealed record RecentPlayList : ApiResult
 {
     public long? UserId { get; init; }
     public List<RecentPlay>? Items { get; init; }
@@ -83,7 +90,7 @@ public sealed record RecentPlay
     public DateTimeOffset? EndedAt { get; init; }
 }
 
-public sealed record RecommendationList
+public sealed record RecommendationList : ApiResult
 {
     public long? UserId { get; init; }
     public List<Recommendation>? Items { get; init; }
@@ -127,7 +134,7 @@ public sealed record RecommendationReason
     public string? Axis { get; init; }
 }
 
-public sealed record SkillHistory
+public sealed record SkillHistory : ApiResult
 {
     public long? UserId { get; init; }
     public DateTimeOffset? RatedFrom { get; init; }
