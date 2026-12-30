@@ -276,6 +276,132 @@ public sealed class ApiTests
         Assert.DoesNotContain("sensitive", error.Message);
     }
 
+    [Fact]
+    public async Task DifferentPathsRunConcurrentlyUpToTheLimit()
+    {
+        var handler = new GatedHandler();
+        using var http = new HttpClient(handler);
+        using var api = new OsuApiClient(http);
+        var tasks = Enumerable.Range(0, 7).Select(i => api.GetProfileAsync($"player{i}")).ToArray();
+        Assert.Equal(6, handler.Requests.Count);
+        handler.Requests[0].Respond(Json(Profile));
+        await handler.WaitForRequestsAsync(7);
+        foreach (var request in handler.Requests.Skip(1))
+            request.Respond(Json(Profile));
+        await Task.WhenAll(tasks);
+    }
+
+    [Fact]
+    public async Task SamePathSharesOneRequestAndCancellingOneCallerKeepsIt()
+    {
+        var handler = new GatedHandler();
+        using var http = new HttpClient(handler);
+        using var api = new OsuApiClient(http);
+        using var cancellation = new CancellationTokenSource();
+        var cancelled = api.GetProfileAsync("test", cancellation.Token);
+        var waiting = api.GetProfileAsync("test");
+        var request = Assert.Single(handler.Requests);
+        cancellation.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => cancelled);
+        Assert.False(request.Token.IsCancellationRequested);
+        request.Respond(Json(Profile));
+        Assert.Equal(42, (await waiting).UserId);
+        Assert.Single(handler.Requests);
+    }
+
+    [Fact]
+    public async Task RequestIsAbortedWhenEveryCallerCancelsAndCanBeMadeAgain()
+    {
+        var handler = new GatedHandler();
+        using var http = new HttpClient(handler);
+        using var api = new OsuApiClient(http);
+        using var cancellation = new CancellationTokenSource();
+        var cancelled = api.GetProfileAsync("test", cancellation.Token);
+        cancellation.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => cancelled);
+        Assert.True(handler.Requests[0].Token.IsCancellationRequested);
+        var again = api.GetProfileAsync("test");
+        await handler.WaitForRequestsAsync(2);
+        handler.Requests[1].Respond(Json(Profile));
+        Assert.Equal(42, (await again).UserId);
+    }
+
+    [Fact]
+    public async Task QueuedRequestsRespectQuotaExhaustedWhileWaiting()
+    {
+        var handler = new GatedHandler();
+        using var http = new HttpClient(handler);
+        using var api = new OsuApiClient(http);
+        var tasks = Enumerable.Range(0, 7).Select(i => api.GetProfileAsync($"player{i}")).ToArray();
+        var exhausted = Json(Profile);
+        exhausted.Headers.Add("X-RateLimit-Remaining", "0");
+        exhausted.Headers.Add("X-RateLimit-Reset", "60");
+        handler.Requests[0].Respond(exhausted);
+        await Assert.ThrowsAsync<ApiException>(() => tasks[6]);
+        Assert.Equal(6, handler.Requests.Count);
+        foreach (var request in handler.Requests.Skip(1))
+            request.Respond(Json(Profile));
+        await Task.WhenAll(tasks.Take(6));
+    }
+
+    [Theory]
+    [InlineData("seconds")]
+    [InlineData("unix")]
+    [InlineData("date")]
+    public async Task AcceptsEveryResetFormat(string format)
+    {
+        var clock = new TestClock();
+        var reset = clock.GetUtcNow().AddSeconds(3173);
+        var header = format switch
+        {
+            "seconds" => "3173",
+            "unix" => reset.ToUnixTimeSeconds().ToString(),
+            _ => reset.ToString("R")
+        };
+        using var http = new HttpClient(new StubHandler(_ =>
+        {
+            var response = Json(Profile);
+            response.Headers.Add("X-RateLimit-Remaining", "0");
+            response.Headers.Add("X-RateLimit-Reset", header);
+            return response;
+        }));
+        using var api = new OsuApiClient(http, timeProvider: clock);
+        await api.GetProfileAsync("test");
+        Assert.Equal(reset, api.RateLimitReset);
+        var error = await Assert.ThrowsAsync<ApiException>(() => api.GetSkillsAsync("test"));
+        Assert.Equal(TimeSpan.FromSeconds(3173), error.RetryAfter);
+    }
+
+    [Theory]
+    [InlineData("/overview")]
+    [InlineData("/recent-plays")]
+    [InlineData("/skills")]
+    public async Task SkillCardDataOnlyRequiresSkills(string failing)
+    {
+        using var http = new HttpClient(new StubHandler(request =>
+        {
+            var path = request.RequestUri!.AbsolutePath;
+            if (path.EndsWith(failing))
+                return new HttpResponseMessage(HttpStatusCode.InternalServerError);
+            if (path.EndsWith("/skills"))
+                return Json("""{"overall":50}""");
+            if (path.EndsWith("/overview"))
+                return Json("""{"username":"Canonical"}""");
+            return Json("""{"user_id":42,"items":[]}""");
+        }));
+        using var api = new OsuApiClient(http);
+        var load = Rhythmia.Commands.OsuCommands.LoadSkillCardDataAsync(api, "test");
+        if (failing == "/skills")
+        {
+            await Assert.ThrowsAsync<ApiException>(() => load);
+            return;
+        }
+        var (skills, overview, recentPlays) = await load;
+        Assert.Equal(50, skills.Overall);
+        Assert.Equal(failing == "/overview" ? "test" : "Canonical", overview.Username);
+        Assert.Equal(failing == "/recent-plays", recentPlays is null);
+    }
+
     internal static HttpResponseMessage Json(string json) => new(HttpStatusCode.OK)
     {
         Content = new StringContent(json, Encoding.UTF8, "application/json")
@@ -292,6 +418,35 @@ public sealed class ApiTests
             LastUri = request.RequestUri;
             LastKey = request.Headers.TryGetValues("X-API-Key", out var values) ? values.Single() : null;
             return Task.FromResult(response(request));
+        }
+    }
+
+    private sealed class GatedHandler : HttpMessageHandler
+    {
+        private readonly SemaphoreSlim arrivals = new(0);
+        private int awaited;
+
+        public List<Pending> Requests { get; } = [];
+
+        public async Task WaitForRequestsAsync(int count)
+        {
+            for (; awaited < count; awaited++)
+                Assert.True(await arrivals.WaitAsync(TimeSpan.FromSeconds(10)), "Request never reached the handler.");
+        }
+
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            var source = new TaskCompletionSource<HttpResponseMessage>(TaskCreationOptions.RunContinuationsAsynchronously);
+            cancellationToken.Register(() => source.TrySetCanceled(cancellationToken));
+            lock (Requests)
+                Requests.Add(new Pending(source, cancellationToken));
+            arrivals.Release();
+            return source.Task;
+        }
+
+        public sealed record Pending(TaskCompletionSource<HttpResponseMessage> Source, CancellationToken Token)
+        {
+            public void Respond(HttpResponseMessage response) => Source.TrySetResult(response);
         }
     }
 

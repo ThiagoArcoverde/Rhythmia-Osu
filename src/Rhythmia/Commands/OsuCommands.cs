@@ -66,20 +66,7 @@ public sealed class OsuCommands(ProfileService profiles, IOsuApi api, SkillCardR
         RunAsync(async () =>
         {
             var username = await profiles.SelectAsync(Context.User.Id, user?.Id);
-            var skillsTask = api.GetSkillsAsync(username);
-            var overviewTask = api.GetOverviewAsync(username);
-            await Task.WhenAll(skillsTask, overviewTask);
-            var overview = await overviewTask;
-            IReadOnlyList<RecentPlay>? recentPlays = null;
-            try
-            {
-                var recent = await api.GetRecentPlaysAsync(username);
-                recentPlays = recent.Items!.OrderByDescending(play => play.EndedAt).Take(3).ToArray();
-            }
-            catch (ApiException exception)
-            {
-                Console.Error.WriteLine($"Partidas recentes indisponíveis: {exception.Message}");
-            }
+            var (skills, overview, recentPlays) = await LoadSkillCardDataAsync(api, username);
             var avatarTask = avatars.DownloadAsync(overview.AvatarUrl);
             var setIds = recentPlays?.Where(play => play.SetId is > 0)
                 .Select(play => play.SetId!.Value).Distinct().ToArray() ?? [];
@@ -88,12 +75,38 @@ public sealed class OsuCommands(ProfileService profiles, IOsuApi api, SkillCardR
             var covers = setIds.Zip(coverTasks, (id, task) => (id, task.Result))
                 .Where(item => item.Result is not null)
                 .ToDictionary(item => item.id, item => item.Result!);
-            var png = cards.Render(await skillsTask, overview, await avatarTask, recentPlays, covers);
+            var png = cards.Render(skills, overview, await avatarTask, recentPlays, covers);
             using var image = new MemoryStream(png, writable: false);
             await FollowupWithFileAsync(image, "habilidades.png",
                 text: $"Habilidades de **{DiscordText.Safe(overview.Username ?? username, 200)}**.",
                 allowedMentions: AllowedMentions.None);
         });
+
+    // Only the skills are essential: the card is still sent when the other lookups fail.
+    public static async Task<(SkillSummary Skills, PlayerOverview Overview, IReadOnlyList<RecentPlay>? RecentPlays)>
+        LoadSkillCardDataAsync(IOsuApi api, string username)
+    {
+        var skillsTask = api.GetSkillsAsync(username);
+        var overviewTask = OptionalAsync(api.GetOverviewAsync(username), "Resumo indisponível");
+        var recentTask = OptionalAsync(api.GetRecentPlaysAsync(username), "Partidas recentes indisponíveis");
+        var skills = await skillsTask;
+        var overview = await overviewTask ?? new PlayerOverview { Username = username };
+        var recent = await recentTask;
+        return (skills, overview, recent?.Items!.OrderByDescending(play => play.EndedAt).Take(3).ToArray());
+    }
+
+    private static async Task<T?> OptionalAsync<T>(Task<T> lookup, string failure) where T : class
+    {
+        try
+        {
+            return await lookup;
+        }
+        catch (ApiException exception)
+        {
+            Console.Error.WriteLine($"{failure}: {exception.Message}");
+            return null;
+        }
+    }
 
     private async Task RunAsync(Func<Task> action, bool ephemeral = false)
     {
