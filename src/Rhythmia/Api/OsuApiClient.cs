@@ -54,6 +54,35 @@ public sealed class OsuApiClient : IOsuApi, IDisposable
     public Task<RecentPlayList> GetRecentPlaysAsync(string username, CancellationToken cancellationToken = default) =>
         GetAsync<RecentPlayList>(PlayerPath(username) + "/recent-plays", cancellationToken);
 
+    public Task<RecommendationList> GetRecommendationsAsync(string username, string preset = "improve",
+        double? maxStars = null, string? mods = null, string? targetAxis = null,
+        CancellationToken cancellationToken = default)
+    {
+        if (preset is not ("improve" or "farm" or "comfort"))
+            throw new ApiException("Informe um foco de recomendação válido.");
+        if (maxStars is { } stars && stars is not (>= 0 and <= 15))
+            throw new ApiException("Informe um limite de estrelas entre 0 e 15.");
+        if (mods is not (null or "NM" or "HR" or "DT" or "EZ"))
+            throw new ApiException("Informe um mod válido.");
+        if (targetAxis is not null && !RecommendationAxes.Contains(targetAxis))
+            throw new ApiException("Informe uma habilidade válida para treinar.");
+        var path = PlayerPath(username) + "/recommendations?preset=" + preset;
+        if (maxStars is not null)
+            path += "&sr_max=" + maxStars.Value.ToString(CultureInfo.InvariantCulture);
+        if (mods is not null)
+            path += "&mods=" + mods;
+        if (targetAxis is not null)
+            path += "&target_axes=" + targetAxis;
+        // The API answers 404 both for an unknown player and for filters that match no map.
+        var filtered = maxStars is not null || mods is not null || targetAxis is not null;
+        return GetAsync<RecommendationList>(path, cancellationToken, filtered
+            ? "Nenhum mapa encontrado com esses filtros, ou a análise do jogador ainda não está disponível. Tente afrouxar os filtros."
+            : null);
+    }
+
+    public Task<SkillHistory> GetSkillHistoryAsync(string username, CancellationToken cancellationToken = default) =>
+        GetAsync<SkillHistory>(PlayerPath(username) + "/skill-history", cancellationToken);
+
     public Task<JsonElement> GetLimitsAsync(CancellationToken cancellationToken = default) =>
         GetAsync<JsonElement>("api/v1/limits", cancellationToken);
 
@@ -64,7 +93,13 @@ public sealed class OsuApiClient : IOsuApi, IDisposable
         return "api/v1/players/" + Uri.EscapeDataString(username);
     }
 
-    private async Task<T> GetAsync<T>(string path, CancellationToken cancellationToken)
+    private static readonly HashSet<string> RecommendationAxes = new(StringComparer.Ordinal)
+    {
+        "snap_aim", "flow_aim", "wide_angle_aim", "precision", "aim_stamina", "speed", "speed_stamina",
+        "finger_control", "density_reading", "slider_control", "accuracy"
+    };
+
+    private async Task<T> GetAsync<T>(string path, CancellationToken cancellationToken, string? notFoundMessage = null)
     {
         cancellationToken.ThrowIfCancellationRequested();
         JsonElement? hit = null;
@@ -78,7 +113,7 @@ public sealed class OsuApiClient : IOsuApi, IDisposable
                 if (!flights.TryGetValue(path, out flight))
                 {
                     var created = new Flight();
-                    created.Response = new Lazy<Task<JsonElement>>(() => FetchAsync<T>(path, created));
+                    created.Response = new Lazy<Task<JsonElement>>(() => FetchAsync<T>(path, created, notFoundMessage));
                     flights[path] = flight = created;
                 }
                 flight.Waiters++;
@@ -111,7 +146,7 @@ public sealed class OsuApiClient : IOsuApi, IDisposable
             flight.Abort.Cancel();
     }
 
-    private async Task<JsonElement> FetchAsync<T>(string path, Flight flight)
+    private async Task<JsonElement> FetchAsync<T>(string path, Flight flight, string? notFoundMessage)
     {
         var cancellationToken = flight.Abort.Token;
         var entered = false;
@@ -147,7 +182,7 @@ public sealed class OsuApiClient : IOsuApi, IDisposable
                     throw RateLimited(BlockUntil(now + delay) - now);
             }
             if (response.StatusCode == HttpStatusCode.NotFound)
-                throw new ApiException("Usuário não encontrado ou análise ainda não disponível na API.");
+                throw new ApiException(notFoundMessage ?? "Usuário não encontrado ou análise ainda não disponível na API.");
             if (response.StatusCode is HttpStatusCode.Accepted or HttpStatusCode.NoContent)
                 throw new ApiException("A análise deste perfil ainda não está disponível. Tente novamente mais tarde.");
             if (response.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
@@ -219,6 +254,11 @@ public sealed class OsuApiClient : IOsuApi, IDisposable
             case PlayerOverview overview when !ValidUsername(overview.Username):
             case RecentPlayList plays when plays.UserId is null or <= 0 || plays.Items is null ||
                 plays.Items.Any(play => play is null || play.BeatmapId is null or <= 0 || play.EndedAt is null):
+            case RecommendationList list when list.UserId is null or <= 0 || list.Items is null ||
+                list.Items.Any(item => item is null || item.BeatmapId is null or <= 0):
+            case SkillHistory history when history.UserId is null or <= 0 || history.Baseline is null ||
+                history.Steps is null || history.Steps.Any(step => step is null || step.At is null ||
+                    step.Gains is null || step.Gains.Any(gain => gain is null)):
                 throw InvalidResponse();
             case SkillSummary:
                 if (!new[] { "overall", "overall_top_percent", "population", "strongest", "ratings", "preferences", "computed_at" }

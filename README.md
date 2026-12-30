@@ -50,7 +50,7 @@ de segredos. O bot não carrega arquivos `.env` automaticamente. O SQLite guarda
 2. Na instalação OAuth2, selecione os escopos `bot` e `applications.commands`.
 3. Conceda permissões para visualizar canais, enviar mensagens, inserir links
    (embeds) e anexar arquivos; não é necessário conceder Administrador.
-4. Convide o bot ao servidor e execute-o. Ele registra os quatro comandos ao
+4. Convide o bot ao servidor e execute-o. Ele registra os sete comandos ao
    conectar. Comandos globais podem demorar para aparecer; use
    `DISCORD_GUILD_ID` durante desenvolvimento. Ao trocar entre registros de
    servidor e globais, remova comandos antigos no Discord se aparecerem duplicados.
@@ -111,8 +111,18 @@ instância do bot por banco. O cache HTTP é apenas em memória e se perde ao re
   skillsets alinhados em uma única linha horizontal.
 - `/overview [usuario]`: mostra avatar, país, rankings, PP, precisão, quantidade
   de jogadas e resumo retornado pela API em embed e cartão PNG.
+- `/recomendar [usuario] [foco] [estrelas_max] [mods] [treinar]`: até cinco beatmaps sugeridos pela
+  API, com dificuldade, mods, mapper, estimativas de precisão, FC e PP e link para
+  o osu!. `foco` é evoluir (padrão), farmar PP ou conforto; `mods` limita a NM, HR,
+  DT ou EZ (a API não devolve HD nem FL); `treinar` prioriza uma habilidade.
+- `/evolucao [usuario]`: cartão PNG com a linha do tempo do overall e de cada
+  habilidade (teto comprovado por jogadas, escala 0–100). Exige ao menos duas
+  jogadas em momentos diferentes que tenham elevado alguma habilidade.
+- `/comparar usuario [outro]`: cartão PNG com radar sobreposto e valores por
+  habilidade de dois jogadores cadastrados. Sem `outro`, compara quem executa com
+  `usuario`. O radar usa apenas habilidades avaliadas para os dois.
 
-Nas três consultas, `usuario` é uma menção do Discord. Sem menção, usa-se o
+Em `/perfil`, `/skills`, `/overview`, `/recomendar` e `/evolucao`, `usuario` é uma menção do Discord. Sem menção, usa-se o
 cadastro de quem executa; com menção, somente o cadastro da pessoa mencionada,
 sem fallback silencioso. Campos ausentes aparecem como indisponíveis. As
 consultas são adiadas enquanto a API e o renderizador trabalham.
@@ -137,6 +147,8 @@ Endpoints utilizados:
 - `GET /api/v1/players/{username}/skills`
 - `GET /api/v1/players/{username}/overview`
 - `GET /api/v1/players/{username}/recent-plays` (últimas 24 horas, incluindo falhas)
+- `GET /api/v1/players/{username}/recommendations`
+- `GET /api/v1/players/{username}/skill-history`
 - `GET /api/v1/limits` (consulta de cotas e custos na inicialização; falhas não impedem o bot de conectar)
 
 Nomes são codificados como um único segmento da URL. A chave é opcional para

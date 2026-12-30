@@ -328,7 +328,7 @@ public sealed partial class SkillCardRenderer
 
     private static double Angle(int index, int count) => -Math.PI / 2 + 2 * Math.PI * index / Math.Max(count, 1);
 
-    private static int RadarAxisOrder(string axis) => axis.Replace(' ', '_').ToLowerInvariant() switch
+    internal static int RadarAxisOrder(string axis) => axis.Replace(' ', '_').ToLowerInvariant() switch
     {
         "snap_aim" => 0,
         "flow_aim" => 1,
@@ -428,7 +428,7 @@ public sealed partial class SkillCardRenderer
         return null;
     }
 
-    private static string Ellipsis(string value, SKFont font, float width)
+    internal static string Ellipsis(string value, SKFont font, float width)
     {
         value = value.Replace('\r', ' ').Replace('\n', ' ');
         if (font.MeasureText(value) <= width) return value;

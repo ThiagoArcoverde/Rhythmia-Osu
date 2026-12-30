@@ -8,7 +8,7 @@ using Rhythmia.Profiles;
 namespace Rhythmia.Commands;
 
 public sealed class OsuCommands(ProfileService profiles, IOsuApi api, SkillCardRenderer cards,
-    AvatarDownloader avatars) : InteractionModuleBase<SocketInteractionContext>
+    AvatarDownloader avatars) : OsuModuleBase
 {
     [SlashCommand("cadastrar", "Associe seu usuário do osu! à sua conta do Discord.", runMode: RunMode.Async)]
     public Task RegisterAsync([Summary("usuario_osu", "Nome do seu usuário no osu!.")] string username) =>
@@ -109,45 +109,4 @@ public sealed class OsuCommands(ProfileService profiles, IOsuApi api, SkillCardR
         summary.ValueKind == JsonValueKind.Object && summary.TryGetProperty("newest", out var newest) &&
         newest.ValueKind == JsonValueKind.Object && newest.TryGetProperty("set_id", out var id) &&
         id.ValueKind == JsonValueKind.Number && id.TryGetInt64(out var value) && value > 0 ? value : null;
-
-    private async Task RunAsync(Func<Task> action, bool ephemeral = false)
-    {
-        try
-        {
-            await DeferAsync(ephemeral);
-            await action();
-        }
-        catch (ProfileSelectionException exception)
-        {
-            await ErrorAsync(DiscordText.Safe(exception.Message, 500));
-        }
-        catch (ApiException exception)
-        {
-            await ErrorAsync(DiscordText.Safe(exception.Message, 1000));
-        }
-        catch (Exception exception)
-        {
-            Console.Error.WriteLine($"Falha no comando: {exception.GetType().Name}");
-            await ErrorAsync("Não foi possível concluir o comando. Tente novamente mais tarde.");
-        }
-    }
-
-    private async Task ErrorAsync(string message)
-    {
-        try
-        {
-            if (Context.Interaction.HasResponded)
-                await FollowupAsync(message, ephemeral: true, allowedMentions: AllowedMentions.None);
-            else
-                await RespondAsync(message, ephemeral: true, allowedMentions: AllowedMentions.None);
-        }
-        catch (Exception exception)
-        {
-            Console.Error.WriteLine($"Falha ao responder: {exception.GetType().Name}");
-        }
-    }
-
-    private static EmbedBuilder NewEmbed(string title, string username) =>
-        new EmbedBuilder().WithTitle($"{title} — {DiscordText.Safe(username, 200)}")
-            .WithColor(new Color(255, 102, 170)).WithFooter("Rhythmia • osu!");
 }
