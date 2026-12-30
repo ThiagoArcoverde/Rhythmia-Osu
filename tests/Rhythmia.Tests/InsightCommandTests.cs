@@ -74,7 +74,7 @@ public sealed class InsightCommandTests
     }
 
     [Fact]
-    public void RecommendationLinksAreBoundedEscapedAndNumbered()
+    public void RecommendationButtonsAreBoundedNumberedAndLinkOnlyToOsu()
     {
         var items = Enumerable.Range(1, 20).Select(id => new Recommendation
         {
@@ -82,12 +82,12 @@ public sealed class InsightCommandTests
         }).ToList();
         var selected = RecommendationCardRenderer.Select(new RecommendationList { UserId = 1, Items = items });
         Assert.Equal(RecommendationCardRenderer.Maximum, selected.Count);
-        var links = RecommendationText.Links(selected);
-        Assert.True(links.Length < 4096);
-        Assert.StartsWith("**1.** [", links);
-        Assert.Contains("(https://osu.ppy.sh/beatmaps/5)", links);
-        Assert.DoesNotContain("@everyone", links);
-        Assert.DoesNotContain("[](https://evil", RecommendationText.Links([items[0] with { Song = null, Title = "](https://evil.example)" }]));
+        var buttons = Buttons(selected);
+        Assert.Equal(Enumerable.Range(1, 5).Select(id => $"https://osu.ppy.sh/beatmaps/{id}"), buttons.Select(button => button.Url));
+        Assert.All(buttons, button => Assert.True(button.Label.Length <= 80));
+        Assert.StartsWith("5. ***", buttons[4].Label);
+        Assert.Equal("1. Plasma Gun", Buttons([new Recommendation { BeatmapId = 9, Song = "Plasma Gun" }]).Single().Label);
+        Assert.Equal("1. Abrir mapa", Buttons([new Recommendation { BeatmapId = 9, Title = "\n" }]).Single().Label);
         Assert.Empty(RecommendationCardRenderer.Select(new RecommendationList { UserId = 1, Items = [] }));
         Assert.Equal("Foco: evoluir · mod DT · até 6,5 estrelas · treinar Flow Aim",
             RecommendationText.Criteria("improve", 6.5, "DT", "flow_aim"));
@@ -116,12 +116,12 @@ public sealed class InsightCommandTests
             Assert.False(RecommendationCardRenderer.AwardsPp(new Recommendation { Status = status })));
         Assert.Equal(("1,15x", "DT", "—"), (RecommendationCardRenderer.ModLabel("@1.15"),
             RecommendationCardRenderer.ModLabel("DT"), RecommendationCardRenderer.ModLabel(null)));
-        AssertPng(RecommendationCardRenderer.Render("p", "c", [new Recommendation { BeatmapId = 1 }]));
+        AssertPng(RecommendationCardRenderer.Render("p", "c", [new Recommendation { BeatmapId = 1 }]), 1100);
         AssertPng(RecommendationCardRenderer.Render("p", "c", [new Recommendation
         {
             BeatmapId = 1, SetId = 7, Status = 4, Song = new string('x', 500), Reasons = [new() { Type = "stretch", Axis = "unknown" }],
             Predicted = new() { EstAcc = 2, FcProb = double.NaN, ExpectedPp = double.PositiveInfinity }
-        }], [1, 2], new Dictionary<long, byte[]> { [7] = [1, 2, 3] }));
+        }], [1, 2], new Dictionary<long, byte[]> { [7] = [1, 2, 3] }), 1100);
     }
 
     [Fact]
@@ -217,6 +217,51 @@ public sealed class InsightCommandTests
         AssertPng(ComparisonCardRenderer.Render("a", skills, "b", skills, [1, 2, 3], null));
     }
 
+    [Fact]
+    public async Task MapDetailsFollowTheVariantAndFailuresOrDelaysAreSkipped()
+    {
+        var queries = new System.Collections.Concurrent.ConcurrentBag<string>();
+        using var http = new HttpClient(new StubHandler(request =>
+        {
+            queries.Add(request.RequestUri!.PathAndQuery);
+            return request.RequestUri.AbsolutePath.EndsWith("/maps/2")
+                ? new HttpResponseMessage(System.Net.HttpStatusCode.NotFound)
+                : ApiTests.Json("""{"beatmap_id":1,"bpm":207,"length_s":48.7}""");
+        }));
+        using var api = new OsuApiClient(http);
+        Recommendation[] items = [new() { BeatmapId = 1, Variant = "@1.15" }, new() { BeatmapId = 2 }];
+        var detail = Assert.Single(await PlayerInsightCommands.LoadDetailsAsync(api, "player", items));
+        Assert.Equal((1L, 48.7, 207d), (detail.Key, detail.Value.LengthS, detail.Value.Bpm));
+        Assert.Contains("/api/v1/players/player/maps/1?variant=%401.15", queries);
+
+        using var stalled = new HttpClient(new StalledHandler());
+        using var slowApi = new OsuApiClient(stalled);
+        Assert.Empty(await PlayerInsightCommands.LoadDetailsAsync(slowApi, "player", items, TimeSpan.FromMilliseconds(50)));
+    }
+
+    [Theory]
+    [InlineData(99.7, "1:40")]
+    [InlineData(48.7, "0:49")]
+    [InlineData(3725d, "62:05")]
+    [InlineData(0d, null)]
+    [InlineData(double.NaN, null)]
+    [InlineData(null, null)]
+    public void MapLengthIsFormattedAsMinutesAndSeconds(double? seconds, string? expected) =>
+        Assert.Equal(expected, RecommendationCardRenderer.Length(seconds));
+
+    private sealed class StalledHandler : HttpMessageHandler
+    {
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
+            throw new InvalidOperationException();
+        }
+    }
+
+    private static ButtonComponent[] Buttons(IEnumerable<Recommendation> items) =>
+        RecommendationText.Buttons(items).Components.OfType<ActionRowComponent>()
+            .SelectMany(row => row.Components).Cast<ButtonComponent>().ToArray();
+
     private static byte[] Solid(SKColor color)
     {
         using var bitmap = new SKBitmap(64, 64);
@@ -236,10 +281,10 @@ public sealed class InsightCommandTests
         Ratings = ratings.Select(r => new SkillRating { Axis = r.Axis, Family = "aim", Value = r.Value }).ToList()
     };
 
-    private static void AssertPng(byte[] png)
+    private static void AssertPng(byte[] png, int width = 1480)
     {
         using var bitmap = SKBitmap.Decode(png);
         Assert.NotNull(bitmap);
-        Assert.Equal(1480, bitmap.Width);
+        Assert.Equal(width, bitmap.Width);
     }
 }

@@ -82,6 +82,16 @@ internal sealed class CardPainter : IDisposable
     public void Star(SKPoint center, float radius, SKColor color) =>
         SkillCardRenderer.DrawStar(Canvas, Paint, center.X, center.Y, radius, color);
 
+    public void Clock(SKPoint center, float radius, SKColor color)
+    {
+        Paint.Style = SKPaintStyle.Stroke;
+        Paint.StrokeWidth = 2.5f;
+        Paint.Color = color;
+        Canvas.DrawCircle(center, radius, Paint);
+        Canvas.DrawLine(center, new SKPoint(center.X, center.Y - radius * 0.6f), Paint);
+        Canvas.DrawLine(center, new SKPoint(center.X + radius * 0.5f, center.Y), Paint);
+    }
+
     /// <summary>Draws a filled label that starts at <paramref name="left"/> and returns its right edge.</summary>
     public float Tag(string value, float left, float top, float height, SKColor color)
     {

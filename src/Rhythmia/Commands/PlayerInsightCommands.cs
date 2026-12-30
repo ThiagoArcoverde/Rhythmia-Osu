@@ -33,14 +33,14 @@ public sealed class PlayerInsightCommands(ProfileService profiles, IOsuApi api, 
             var username = await profiles.SelectAsync(Context.User.Id, user?.Id);
             var recommendations = await api.GetRecommendationsAsync(username, focus, maxStars, mods, training);
             var items = RecommendationCardRenderer.Select(recommendations, training);
-            var embed = NewEmbed("Recomendações", username);
             if (items.Count == 0)
             {
-                embed.WithDescription("Nenhum beatmap recomendado com esses critérios. Tente outros filtros.");
-                await FollowupAsync(embed: embed.Build(), allowedMentions: AllowedMentions.None);
+                await FollowupAsync("Nenhum beatmap recomendado com esses critérios. Tente outros filtros.",
+                    allowedMentions: AllowedMentions.None);
                 return;
             }
             var avatar = avatars.DownloadAvatarAsync(recommendations.UserId);
+            var details = LoadDetailsAsync(api, username, items);
             var covers = new Dictionary<long, byte[]>();
             var downloads = items.Where(item => item.SetId is > 0)
                 .Select(async item => (Id: item.SetId!.Value, Image: await avatars.DownloadBeatmapCoverAsync(item.SetId)));
@@ -49,10 +49,11 @@ public sealed class PlayerInsightCommands(ProfileService profiles, IOsuApi api, 
                 if (cover is not null) covers[id] = cover;
             }
             var png = RecommendationCardRenderer.Render(username,
-                RecommendationText.Criteria(focus, maxStars, mods, training), items, await avatar, covers);
+                RecommendationText.Criteria(focus, maxStars, mods, training), items, await avatar, covers, await details);
             using var image = new MemoryStream(png, writable: false);
-            embed.WithDescription(RecommendationText.Links(items)).WithImageUrl("attachment://recomendacoes.png");
-            await FollowupWithFileAsync(image, "recomendacoes.png", embed: embed.Build(), allowedMentions: AllowedMentions.None);
+            // Outside an embed Discord shows the card much larger.
+            await FollowupWithFileAsync(image, "recomendacoes.png", components: RecommendationText.Buttons(items),
+                allowedMentions: AllowedMentions.None);
         });
 
     [SlashCommand("evolucao", "Veja como as habilidades do jogador mudaram com o tempo.", runMode: RunMode.Async)]
@@ -99,6 +100,27 @@ public sealed class PlayerInsightCommands(ProfileService profiles, IOsuApi api, 
                 text: $"**{DiscordText.Safe(first, 200)}** × **{DiscordText.Safe(second, 200)}**",
                 allowedMentions: AllowedMentions.None);
         });
+
+    // Length and BPM are extras: a failed or slow lookup must not hold the card back.
+    public static async Task<IReadOnlyDictionary<long, MapDetail>> LoadDetailsAsync(IOsuApi api, string username,
+        IReadOnlyList<Recommendation> items, TimeSpan? limit = null)
+    {
+        using var timeout = new CancellationTokenSource(limit ?? TimeSpan.FromSeconds(10));
+        var details = await Task.WhenAll(items.Select(async item =>
+        {
+            try
+            {
+                return await api.GetMapDetailAsync(username, item.BeatmapId!.Value, item.Variant, timeout.Token);
+            }
+            catch (Exception exception) when (exception is ApiException or OperationCanceledException)
+            {
+                Console.Error.WriteLine($"Detalhes do mapa indisponíveis: {exception.GetType().Name}");
+                return null;
+            }
+        }));
+        return items.Zip(details).Where(pair => pair.Second is not null)
+            .ToDictionary(pair => pair.First.BeatmapId!.Value, pair => pair.Second!);
+    }
 
     public static (ulong First, ulong Second) ComparisonPair(ulong callerId, ulong userId, ulong? otherId)
     {

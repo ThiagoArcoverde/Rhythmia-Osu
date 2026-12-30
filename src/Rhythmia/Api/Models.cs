@@ -105,6 +105,14 @@ public sealed record Recommendation
     public List<RecommendationReason>? Reasons { get; init; }
 }
 
+/// <summary>Map facts as played, already adjusted to the requested mod or speed.</summary>
+public sealed record MapDetail
+{
+    public long? BeatmapId { get; init; }
+    public double? Bpm { get; init; }
+    public double? LengthS { get; init; }
+}
+
 public sealed record RecommendationPrediction
 {
     public double? FcProb { get; init; }

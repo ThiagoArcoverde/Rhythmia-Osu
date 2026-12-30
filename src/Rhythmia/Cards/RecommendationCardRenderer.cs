@@ -7,9 +7,9 @@ namespace Rhythmia.Cards;
 public static class RecommendationCardRenderer
 {
     public const int Maximum = 5;
-    private const int Width = 1480;
+    private const int Width = 1100;
     private const int RowTop = 190;
-    private const int RowHeight = 148;
+    private const int RowHeight = 168;
     private const int RowGap = 14;
 
     /// <summary>
@@ -30,72 +30,85 @@ public static class RecommendationCardRenderer
     public static bool AwardsPp(Recommendation item) => item.Status is 1 or 2;
 
     public static byte[] Render(string username, string criteria, IReadOnlyList<Recommendation> items,
-        byte[]? avatar = null, IReadOnlyDictionary<long, byte[]>? covers = null)
+        byte[]? avatar = null, IReadOnlyDictionary<long, byte[]>? covers = null,
+        IReadOnlyDictionary<long, MapDetail>? details = null)
     {
         ArgumentOutOfRangeException.ThrowIfZero(items.Count);
         ArgumentOutOfRangeException.ThrowIfGreaterThan(items.Count, Maximum);
         using var card = new CardPainter(Width, RowTop + items.Count * (RowHeight + RowGap) + 44);
-        card.Header(new SKRect(24, 24, Width - 24, 164), 1010);
+        card.Header(new SKRect(24, 24, Width - 24, 164), 780);
         card.Avatar(avatar, new SKRect(44, 42, 148, 146), CardPainter.Pink);
-        card.Text(username, 176, 92, 42, CardPainter.Ink, 690, bold: true);
-        card.Text(criteria, 176, 128, 18, CardPainter.Muted, 690);
-        card.Text("RHYTHMIA", Width - 52, 92, 36, CardPainter.Pink, 300, SKTextAlign.Right, bold: true);
-        card.Text("MAPAS PARA VOCÊ", Width - 52, 126, 15, CardPainter.Muted, 300, SKTextAlign.Right);
+        card.Text(username, 176, 90, 42, CardPainter.Ink, 540, bold: true);
+        card.Text(criteria, 176, 130, 21, CardPainter.Muted, 660);
+        card.Text("RHYTHMIA", Width - 48, 90, 36, CardPainter.Pink, 260, SKTextAlign.Right, bold: true);
 
         for (var i = 0; i < items.Count; i++)
         {
             var cover = items[i].SetId is { } set ? covers?.GetValueOrDefault(set) : null;
-            Row(card, i + 1, items[i], cover, RowTop + i * (RowHeight + RowGap));
+            Row(card, i + 1, items[i], cover, details?.GetValueOrDefault(items[i].BeatmapId!.Value), RowTop + i * (RowHeight + RowGap));
         }
-        card.Text("Estrelas já consideram o mod · precisão, chance de FC e PP são estimativas da API", Width / 2f,
-            card.Canvas.DeviceClipBounds.Height - 22, 15, CardPainter.Muted, Width - 80, SKTextAlign.Center);
+        card.Text("Precisão, chance de FC e PP são estimativas · estrelas, duração e BPM já com o mod", Width / 2f,
+            card.Canvas.DeviceClipBounds.Height - 20, 18, CardPainter.Muted, Width - 80, SKTextAlign.Center);
         return card.ToPng();
     }
 
-    private static void Row(CardPainter card, int position, Recommendation item, byte[]? cover, float y)
+    private static void Row(CardPainter card, int position, Recommendation item, byte[]? cover, MapDetail? detail, float y)
     {
-        var bounds = new SKRect(24, y, Width - 24, y + RowHeight);
-        card.Rect(bounds, CardPainter.Panel, 18);
-        card.Cover(cover, new SKRect(24, y, 264, y + RowHeight), 18);
-        card.Dot(new SKPoint(56, y + 32), 20, CardPainter.Pink);
-        card.Text(position.ToString(CardPainter.Culture), 56, y + 40, 22, CardPainter.Background, 30, SKTextAlign.Center,
+        card.Rect(new SKRect(24, y, Width - 24, y + RowHeight), CardPainter.Panel, 18);
+        card.Cover(cover, new SKRect(24, y, 224, y + RowHeight), 18);
+        card.Dot(new SKPoint(56, y + 32), 22, CardPainter.Pink);
+        card.Text(position.ToString(CardPainter.Culture), 56, y + 41, 25, CardPainter.Background, 30, SKTextAlign.Center,
             bold: true);
 
         var hasSong = !string.IsNullOrWhiteSpace(item.Song);
-        card.Text(hasSong ? item.Song! : Fallback(item.Title, "Mapa não informado"), 292, y + 42, 25, CardPainter.Ink, 560,
+        card.Text(hasSong ? item.Song! : Fallback(item.Title, "Mapa não informado"), 248, y + 44, 28, CardPainter.Ink, 384,
             bold: true);
-        card.Text(hasSong ? Fallback(item.Artist, "Artista não informado") : "", 292, y + 68, 16, CardPainter.Muted, 560);
+        card.Text(hasSong ? Fallback(item.Artist, "Artista não informado") : "", 248, y + 74, 20, CardPainter.Muted, 384);
         card.Text($"{Fallback(item.Version, "Dificuldade não informada")} · por {Fallback(item.Creator, "autor não informado")}",
-            292, y + 92, 16, CardPainter.Muted, 560);
+            248, y + 102, 20, CardPainter.Muted, 384);
 
-        var x = 292f;
-        foreach (var axis in Trains(item))
-            x = card.Tag($"Treina {CardPainter.Label(axis)}", x, y + 108, 26, SkillChartData.AxisColor(axis)) + 10;
-        if (StatusLabel(item.Status) is { } status)
-            card.Tag(status, x, y + 108, 26, CardPainter.Muted);
+        var x = 248f;
+        var status = StatusLabel(item.Status);
+        foreach (var axis in Trains(item).Take(status is null ? 2 : 1))
+            x = card.Tag($"Treina {CardPainter.Label(axis)}", x, y + 120, 34, SkillChartData.AxisColor(axis)) + 10;
+        if (status is not null)
+            card.Tag(status, x, y + 120, 34, CardPainter.Muted);
 
-        card.Star(new SKPoint(898, y + 54), 14, CardPainter.Gold);
-        card.Text(item.Sr is >= 0 and <= 100 ? CardPainter.Number(item.Sr) : "—", 920, y + 65, 32, CardPainter.Ink, 110,
+        card.Star(new SKPoint(664, y + 56), 15, CardPainter.Gold);
+        card.Text(item.Sr is >= 0 and <= 100 ? CardPainter.Number(item.Sr) : "—", 686, y + 68, 34, CardPainter.Ink, 96,
             bold: true);
-        card.Tag(ModLabel(item.Variant), 884, y + 86, 28, item.Variant is null or "NM" ? CardPainter.Muted : CardPainter.Pink);
+        card.Tag(ModLabel(item.Variant), 650, y + 82, 32, item.Variant is null or "NM" ? CardPainter.Muted : CardPainter.Pink);
 
-        Ratio(card, "PRECISÃO", item.Predicted?.EstAcc, 1050, y, CardPainter.Blue);
-        Ratio(card, "CHANCE DE FC", item.Predicted?.FcProb, 1194, y, CardPainter.Pink);
+        Ratio(card, "PRECISÃO", item.Predicted?.EstAcc, 796, y, CardPainter.Blue);
+        Ratio(card, "FC", item.Predicted?.FcProb, 904, y, CardPainter.Pink);
+
+        card.Clock(new SKPoint(806, y + 137), 10, CardPainter.Gold);
+        card.Text(Length(detail?.LengthS) ?? "—", 824, y + 145, 24, CardPainter.Ink, 74, bold: true);
+        if (detail?.Bpm is > 0 and < 10_000)
+            card.Text($"{detail.Bpm.Value.ToString("N0", CardPainter.Culture)} BPM", 904, y + 145, 21, CardPainter.Muted, 150);
 
         var points = AwardsPp(item) && item.Predicted?.ExpectedPp is >= 0 and <= 100_000 ? item.Predicted.ExpectedPp : null;
-        card.Text("PP", 1432, y + 38, 13, CardPainter.Muted, 90, SKTextAlign.Right);
-        card.Text(points?.ToString("N0", CardPainter.Culture) ?? "—", 1432, y + 76, 32, CardPainter.Ink, 94,
+        card.Text("PP", 1056, y + 36, 17, CardPainter.Muted, 60, SKTextAlign.Right);
+        card.Text(points?.ToString("N0", CardPainter.Culture) ?? "—", 1056, y + 74, 34, CardPainter.Ink, 74,
             SKTextAlign.Right, bold: true);
         if (points is not null && item.Predicted!.PpGain is >= 0.5 and <= 100_000)
-            card.Pill($"+{item.Predicted.PpGain.Value.ToString("N0", CardPainter.Culture)}", 1432, y + 92, 26, CardPainter.Gold);
+            card.Pill($"+{item.Predicted.PpGain.Value.ToString("N0", CardPainter.Culture)}", 1056, y + 88, 30, CardPainter.Gold);
+    }
+
+    /// <summary>Formats the drain time as m:ss, or null when it is missing or absurd.</summary>
+    public static string? Length(double? seconds)
+    {
+        if (seconds is not (> 0 and < 36_000)) return null;
+        var total = (int)Math.Round(seconds.Value);
+        return $"{total / 60}:{total % 60:00}";
     }
 
     private static void Ratio(CardPainter card, string label, double? value, float x, float y, SKColor color)
     {
         var valid = value is >= 0 and <= 1;
-        card.Text(label, x, y + 38, 13, CardPainter.Muted, 130);
-        card.Text(valid ? value!.Value.ToString("P0", CardPainter.Culture) : "—", x, y + 76, 32, CardPainter.Ink, 120, bold: true);
-        card.Bar(new SKRect(x, y + 98, x + 116, y + 108), valid ? value!.Value * 100 : 0, color);
+        card.Text(label, x, y + 36, 17, CardPainter.Muted, 100);
+        card.Text(valid ? value!.Value.ToString("P0", CardPainter.Culture) : "—", x, y + 74, 34, CardPainter.Ink, 96, bold: true);
+        card.Bar(new SKRect(x, y + 92, x + 84, y + 102), valid ? value!.Value * 100 : 0, color);
     }
 
     private static string? StatusLabel(int? status) => status switch

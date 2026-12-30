@@ -11,6 +11,8 @@ public interface IOsuApi
     Task<RecommendationList> GetRecommendationsAsync(string username, string preset = "improve", double? maxStars = null,
         string? mods = null, string? targetAxis = null, CancellationToken cancellationToken = default);
     Task<SkillHistory> GetSkillHistoryAsync(string username, CancellationToken cancellationToken = default);
+    Task<MapDetail> GetMapDetailAsync(string username, long beatmapId, string? variant = null,
+        CancellationToken cancellationToken = default);
     Task<JsonElement> GetLimitsAsync(CancellationToken cancellationToken = default);
 }
 

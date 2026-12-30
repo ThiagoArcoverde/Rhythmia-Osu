@@ -83,6 +83,17 @@ public sealed class OsuApiClient : IOsuApi, IDisposable
     public Task<SkillHistory> GetSkillHistoryAsync(string username, CancellationToken cancellationToken = default) =>
         GetAsync<SkillHistory>(PlayerPath(username) + "/skill-history", cancellationToken);
 
+    public Task<MapDetail> GetMapDetailAsync(string username, long beatmapId, string? variant = null,
+        CancellationToken cancellationToken = default)
+    {
+        if (beatmapId <= 0)
+            throw new ApiException("Informe um beatmap válido.");
+        var path = $"{PlayerPath(username)}/maps/{beatmapId.ToString(CultureInfo.InvariantCulture)}";
+        if (!string.IsNullOrWhiteSpace(variant))
+            path += "?variant=" + Uri.EscapeDataString(variant);
+        return GetAsync<MapDetail>(path, cancellationToken, "Os detalhes deste mapa não estão disponíveis.");
+    }
+
     public Task<JsonElement> GetLimitsAsync(CancellationToken cancellationToken = default) =>
         GetAsync<JsonElement>("api/v1/limits", cancellationToken);
 
@@ -256,6 +267,7 @@ public sealed class OsuApiClient : IOsuApi, IDisposable
                 plays.Items.Any(play => play is null || play.BeatmapId is null or <= 0 || play.EndedAt is null):
             case RecommendationList list when list.UserId is null or <= 0 || list.Items is null ||
                 list.Items.Any(item => item is null || item.BeatmapId is null or <= 0):
+            case MapDetail detail when detail.BeatmapId is null or <= 0:
             case SkillHistory history when history.UserId is null or <= 0 || history.Baseline is null ||
                 history.Steps is null || history.Steps.Any(step => step is null || step.At is null ||
                     step.Gains is null || step.Gains.Any(gain => gain is null)):
